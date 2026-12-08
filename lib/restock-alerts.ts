@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { getCard, resolveVariant, type VariantKey } from "@/lib/catalog";
 import { getDb } from "@/lib/db/client";
 import { favoriteCards, users } from "@/lib/db/schema";
+import { sendDiscordErrorNotification } from "@/lib/discord";
 import { sendRestockEmail } from "@/lib/email";
 import { normalizeSiteUrl } from "@/lib/site-url";
 import { applyStockOverrides } from "@/lib/stock";
@@ -51,6 +52,7 @@ export async function notifyRestockSubscribers({
 
   let sent = 0;
   let failed = 0;
+  let lastError = "";
 
   for (const subscriber of subscribers) {
     try {
@@ -62,9 +64,19 @@ export async function notifyRestockSubscribers({
         cardUrl,
       });
       sent += 1;
-    } catch {
+    } catch (error) {
       failed += 1;
+      lastError = error instanceof Error ? error.message : "Erreur inconnue";
     }
+  }
+
+  // Une seule alerte pour tout le lot, pas une par abonne.
+  if (failed > 0) {
+    await sendDiscordErrorNotification({
+      title: "Emails de retour en stock non envoyes",
+      message: `${failed}/${subscribers.length} echec(s) pour ${card.name} ${card.number} (${variantLabel}). Derniere erreur : ${lastError}`,
+      route: "lib/restock-alerts",
+    }).catch(() => false);
   }
 
   return { sent, failed };

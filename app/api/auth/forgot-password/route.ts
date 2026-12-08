@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { users, passwordResets } from "@/lib/db/schema";
 import { sendMail, passwordResetEmail } from "@/lib/mail";
+import { sendDiscordErrorNotification } from "@/lib/discord";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -49,12 +50,21 @@ export async function POST(request: Request) {
   const resetUrl = `${origin}/reinitialiser-mot-de-passe?token=${token}`;
 
   const { text, html } = passwordResetEmail({ resetUrl, email: user.email });
-  await sendMail({
+  const sent = await sendMail({
     to: user.email,
     subject: "Réinitialisation de ton mot de passe PokeDel",
     text,
     html,
   });
+
+  // Le client recoit "OK" quoi qu'il arrive : on previent l'admin a la place.
+  if (!sent.ok) {
+    await sendDiscordErrorNotification({
+      title: "Email de reinitialisation non envoye",
+      message: `${sent.error ?? "Erreur inconnue"} (${user.email})`,
+      route: "/api/auth/forgot-password",
+    }).catch(() => false);
+  }
 
   return NextResponse.json({ ok: true });
 }

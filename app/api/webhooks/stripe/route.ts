@@ -83,6 +83,21 @@ async function removeCartSnapshotFromSession(session: Stripe.Checkout.Session) {
   await getDb().delete(cartSnapshots).where(eq(cartSnapshots.cartId, cartId));
 }
 
+// Alerte Discord pour un echec qui ne bloque pas le webhook (une par echec).
+async function reportWebhookFailure(
+  title: string,
+  error: unknown,
+  sessionId: string,
+) {
+  const message =
+    error instanceof Error ? error.message : String(error ?? "Erreur inconnue");
+  await sendDiscordErrorNotification({
+    title,
+    message: `${message}\nSession Stripe : ${sessionId}`,
+    route: "/api/webhooks/stripe",
+  }).catch(() => false);
+}
+
 function formatAmount(cents: number | null) {
   return new Intl.NumberFormat("fr-FR", {
     style: "currency",
@@ -404,11 +419,22 @@ async function sendOrderNotifications({
       trackUrl,
     });
 
-    await sendMail({
+    const customerMail = await sendMail({
       to: customerEmail,
       subject: "Merci pour votre commande PokeDel",
       text: customerEmailContent.text,
-    }).catch(() => ({ ok: false }));
+    }).catch((error) => ({
+      ok: false,
+      error: error instanceof Error ? error.message : "Erreur",
+    }));
+
+    if (!customerMail.ok) {
+      await reportWebhookFailure(
+        "Email de confirmation client non envoye",
+        `${customerMail.error ?? "Erreur inconnue"} (${customerEmail})`,
+        session.id,
+      );
+    }
   }
 }
 
@@ -528,7 +554,9 @@ export async function POST(request: Request) {
     .returning({ id: orders.id });
 
   if (insertedOrders.length > 0) {
-    await saveOrderAnalyticsFromSession(session).catch(() => {});
+    await saveOrderAnalyticsFromSession(session).catch((error) =>
+      reportWebhookFailure("Statistiques de commande non enregistrees", error, session.id),
+    );
 
     if (userId) {
       const redeemedPoints = Number.parseInt(
@@ -537,28 +565,54 @@ export async function POST(request: Request) {
       );
 
       if (redeemedPoints > 0) {
-        await redeemPoints({
+        // null = solde insuffisant ou compte introuvable : la remise a ete
+        // accordee par Stripe sans que les points soient debites.
+        const redeemed = await redeemPoints({
           userId,
           orderId: session.id,
           points: redeemedPoints,
-        }).catch(() => null);
+        }).catch(async (error) => {
+          await reportWebhookFailure("Points fidelite non debites", error, session.id);
+          return undefined;
+        });
+
+        if (redeemed === null) {
+          await reportWebhookFailure(
+            "Points fidelite non debites",
+            `${redeemedPoints} point(s) utilises mais solde insuffisant ou compte introuvable (client ${userId}).`,
+            session.id,
+          );
+        }
       }
 
       await awardOrderPoints({
         userId,
         orderId: session.id,
         amountCents: loyaltyBaseCents(session),
-      }).catch(() => null);
+      }).catch(async (error) => {
+        await reportWebhookFailure("Points fidelite non credites", error, session.id);
+        return null;
+      });
     }
 
     // La remise attribuee est consommee ici. consumeUserDiscount ne touche que
     // les remises actives, donc un webhook rejoue ne la consomme pas deux fois.
     const grantedDiscountId = metadataValue(metadata.user_discount_id);
     if (grantedDiscountId) {
-      await consumeUserDiscount({
+      const consumed = await consumeUserDiscount({
         discountId: grantedDiscountId,
         orderId: session.id,
       }).catch(() => false);
+
+      // Premiere insertion de la commande : false = remise deja utilisee ou
+      // erreur base, elle pourrait servir une seconde fois.
+      if (!consumed) {
+        await reportWebhookFailure(
+          "Remise client non consommee",
+          `Remise ${grantedDiscountId} introuvable, deja utilisee ou erreur base.`,
+          session.id,
+        );
+      }
     }
 
     await sendOrderNotifications({

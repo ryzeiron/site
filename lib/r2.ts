@@ -2,6 +2,7 @@ import "server-only";
 
 import {
   DeleteObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -103,5 +104,92 @@ export async function deleteFromR2(key: string): Promise<void> {
 
   await getClient().send(
     new DeleteObjectCommand({ Bucket: bucket, Key: key }),
+  );
+}
+
+// Sauvegardes : bucket dedie (R2_BACKUP_BUCKET) si present, sinon celui des
+// photos. Pas besoin de R2_PUBLIC_BASE_URL : aucune URL publique n'est rendue.
+function getPrivateBucket(): string | null {
+  return readEnv("R2_BACKUP_BUCKET") ?? readEnv("R2_BUCKET");
+}
+
+function requirePrivateBucket(): string {
+  const bucket = getPrivateBucket();
+  if (!bucket) throw new Error("R2_BUCKET manquante.");
+  return bucket;
+}
+
+export function isR2PrivateConfigured(): boolean {
+  return Boolean(
+    readEnv("R2_ACCOUNT_ID") &&
+      readEnv("R2_ACCESS_KEY_ID") &&
+      readEnv("R2_SECRET_ACCESS_KEY") &&
+      getPrivateBucket(),
+  );
+}
+
+export async function uploadPrivateToR2({
+  key,
+  body,
+  contentType,
+}: {
+  key: string;
+  body: Buffer;
+  contentType: string;
+}): Promise<void> {
+  await getClient().send(
+    new PutObjectCommand({
+      Bucket: requirePrivateBucket(),
+      Key: key,
+      Body: body,
+      ContentType: contentType,
+      CacheControl: "private, no-store",
+    }),
+  );
+}
+
+export type R2ObjectInfo = {
+  key: string;
+  size: number;
+  lastModified: Date | null;
+};
+
+// Liste les objets sous un prefixe (ListObjectsV2, toutes les pages).
+export async function listPrivateR2Objects(
+  prefix: string,
+): Promise<R2ObjectInfo[]> {
+  const bucket = requirePrivateBucket();
+  const objects: R2ObjectInfo[] = [];
+  let continuationToken: string | undefined;
+
+  do {
+    const page = await getClient().send(
+      new ListObjectsV2Command({
+        Bucket: bucket,
+        Prefix: prefix,
+        ContinuationToken: continuationToken,
+      }),
+    );
+
+    for (const item of page.Contents ?? []) {
+      if (!item.Key) continue;
+      objects.push({
+        key: item.Key,
+        size: item.Size ?? 0,
+        lastModified: item.LastModified ?? null,
+      });
+    }
+
+    continuationToken = page.IsTruncated
+      ? page.NextContinuationToken
+      : undefined;
+  } while (continuationToken);
+
+  return objects;
+}
+
+export async function deletePrivateFromR2(key: string): Promise<void> {
+  await getClient().send(
+    new DeleteObjectCommand({ Bucket: requirePrivateBucket(), Key: key }),
   );
 }

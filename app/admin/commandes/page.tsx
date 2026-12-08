@@ -4,6 +4,7 @@ import { desc, eq } from "drizzle-orm";
 import LogoutButton from "@/components/LogoutButton";
 import AdminOrderShippingForm from "@/components/AdminOrderShippingForm";
 import AdminOrderDeleteButton from "@/components/AdminOrderDeleteButton";
+import AdminPaymentsCheck from "@/components/AdminPaymentsCheck";
 import {
   AdminOrderPreparedGroup,
   AdminOrderPreparedItem,
@@ -446,6 +447,8 @@ export default async function AdminOrdersPage({
           Avis
         </Link>
       </div>
+
+      <AdminPaymentsCheck />
 
       <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <div className="rounded-xl border border-sky-400/20 bg-sky-500/10 p-4">
