@@ -80,6 +80,13 @@ export async function POST(request: Request) {
       );
     }
 
+    if (existingOrder.status === "refunded") {
+      return NextResponse.json(
+        { error: "Cette commande est annulée et remboursée : son statut ne peut plus changer." },
+        { status: 409 },
+      );
+    }
+
     const shouldSendShippingEmail =
       status === "shipped" && existingOrder.status !== "shipped";
 

@@ -539,6 +539,8 @@ export default async function ComptePage({
                                       ? "bg-emerald-500/20 text-emerald-200"
                                     : order.status === "picked_up"
                                       ? "bg-fuchsia-500/20 text-fuchsia-200"
+                                    : order.status === "refunded"
+                                      ? "bg-red-500/20 text-red-200"
                                       : "bg-gray-500/20 text-gray-200"
                               }`}
                             >
@@ -554,6 +556,8 @@ export default async function ComptePage({
                                   ? "Colis à retirer"
                                   : order.status === "picked_up"
                                     ? "Retirée"
+                                  : order.status === "refunded"
+                                    ? "Annulée et remboursée"
                                     : order.status}
                             </span>
                             <span className="text-xs font-semibold text-violet-200">

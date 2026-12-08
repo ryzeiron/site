@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { isAdmin } from "@/lib/admin/auth";
 import { getDb } from "@/lib/db/client";
 import { orderPreparationItems, orders, stockReservations } from "@/lib/db/schema";
@@ -9,41 +9,103 @@ import {
   sendOrderReviewRequestEmail,
   sendOrderShippedEmail,
 } from "@/lib/email";
-
-type OrderStatus =
-  | "paid"
-  | "label_to_create"
-  | "label_created"
-  | "shipped"
-  | "ready_for_pickup"
-  | "picked_up";
+import {
+  ORDER_STATUS_LABELS,
+  STATUS_AFTER_PREPARATION,
+  TO_PREPARE_STATUSES,
+  isManualOrderStatus,
+  isToPrepareStatus,
+  orderStatusLabel,
+  type OrderStatus,
+} from "@/lib/order-status";
 
 type Body = {
   orderId?: string;
   status?: string;
+  action?: string;
   expeditionNumber?: string;
   labelUrl?: string;
   sendShippingEmail?: boolean;
   sendReviewEmail?: boolean;
 };
 
-const ALLOWED_STATUSES: OrderStatus[] = [
-  "paid",
-  "label_to_create",
-  "label_created",
-  "shipped",
-  "ready_for_pickup",
-  "picked_up",
-];
+async function notifyStatusChange({
+  orderId,
+  previousStatus,
+  status,
+  customerEmail,
+}: {
+  orderId: string;
+  previousStatus: string;
+  status: OrderStatus;
+  customerEmail: string | null;
+}) {
+  const channel = isToPrepareStatus(status) ? "preparation" : "orders";
 
-const STATUS_LABELS: Record<OrderStatus, string> = {
-  paid: "Commande payee",
-  label_to_create: "A preparer",
-  label_created: "Prete a deposer",
-  shipped: "Colis expedie",
-  ready_for_pickup: "Colis a retirer",
-  picked_up: "Colis retire",
-};
+  await sendDiscordNotification(channel, {
+    title:
+      status === "picked_up"
+        ? "Colis retire par le client"
+        : "Statut de commande modifie",
+    description:
+      status === "picked_up"
+        ? `Le colis est bien dans les mains du destinataire. [Ouvrir les commandes admin](${discordAdminUrl("/admin/commandes")})`
+        : `[Ouvrir les commandes admin](${discordAdminUrl("/admin/commandes")})`,
+    fields: [
+      { name: "Commande", value: orderId, inline: false },
+      {
+        name: "Ancien statut",
+        value: orderStatusLabel(previousStatus),
+        inline: true,
+      },
+      { name: "Nouveau statut", value: ORDER_STATUS_LABELS[status], inline: true },
+      { name: "Client", value: customerEmail, inline: false },
+    ],
+  }).catch(() => false);
+}
+
+// Checklist entierement cochee : on passe au statut suivant sans toucher au
+// suivi colis. Conditionne au statut actuel, donc un double clic est sans effet.
+async function markPreparationDone(orderId: string) {
+  const db = getDb();
+  const [existingOrder] = await db
+    .select()
+    .from(orders)
+    .where(eq(orders.id, orderId))
+    .limit(1);
+
+  if (!existingOrder) {
+    return NextResponse.json({ error: "Commande introuvable." }, { status: 404 });
+  }
+
+  if (!isToPrepareStatus(existingOrder.status)) {
+    return NextResponse.json(
+      {
+        error: `La commande n'est plus à préparer (statut : ${orderStatusLabel(existingOrder.status)}).`,
+      },
+      { status: 409 },
+    );
+  }
+
+  const updated = await db
+    .update(orders)
+    .set({ status: STATUS_AFTER_PREPARATION })
+    .where(
+      and(eq(orders.id, orderId), inArray(orders.status, TO_PREPARE_STATUSES)),
+    )
+    .returning({ id: orders.id });
+
+  if (updated.length > 0) {
+    await notifyStatusChange({
+      orderId,
+      previousStatus: existingOrder.status,
+      status: STATUS_AFTER_PREPARATION,
+      customerEmail: existingOrder.customerEmail,
+    });
+  }
+
+  return NextResponse.json({ ok: true, status: STATUS_AFTER_PREPARATION });
+}
 
 export async function POST(request: Request) {
   if (!(await isAdmin())) {
@@ -67,7 +129,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Commande invalide." }, { status: 400 });
   }
 
-  if (!status || !isOrderStatus(status)) {
+  if (body.action === "preparation_done") {
+    try {
+      return await markPreparationDone(orderId);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Erreur inconnue.";
+      return NextResponse.json({ error: message }, { status: 500 });
+    }
+  }
+
+  if (!status || !isManualOrderStatus(status)) {
     return NextResponse.json({ error: "Statut invalide." }, { status: 400 });
   }
 
@@ -93,6 +164,13 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "Commande introuvable." },
         { status: 404 },
+      );
+    }
+
+    if (existingOrder.status === "refunded") {
+      return NextResponse.json(
+        { error: "Cette commande est annulée et remboursée : son statut ne peut plus changer." },
+        { status: 409 },
       );
     }
 
@@ -172,31 +250,12 @@ export async function POST(request: Request) {
       .where(eq(orders.id, orderId));
 
     if (existingOrder.status !== status) {
-      const channel =
-        status === "paid" || status === "label_to_create"
-          ? "preparation"
-          : "orders";
-
-      await sendDiscordNotification(channel, {
-        title:
-          status === "picked_up"
-            ? "Colis retire par le client"
-            : "Statut de commande modifie",
-        description:
-          status === "picked_up"
-            ? `Le colis est bien dans les mains du destinataire. [Ouvrir les commandes admin](${discordAdminUrl("/admin/commandes")})`
-            : `[Ouvrir les commandes admin](${discordAdminUrl("/admin/commandes")})`,
-        fields: [
-          { name: "Commande", value: orderId, inline: false },
-          {
-            name: "Ancien statut",
-            value: STATUS_LABELS[existingOrder.status as OrderStatus] ?? existingOrder.status,
-            inline: true,
-          },
-          { name: "Nouveau statut", value: STATUS_LABELS[status], inline: true },
-          { name: "Client", value: existingOrder.customerEmail, inline: false },
-        ],
-      }).catch(() => false);
+      await notifyStatusChange({
+        orderId,
+        previousStatus: existingOrder.status,
+        status,
+        customerEmail: existingOrder.customerEmail,
+      });
     }
 
     return NextResponse.json({
@@ -268,10 +327,6 @@ export async function DELETE(request: Request) {
 function cleanOptional(value: string | undefined): string | null {
   const trimmed = value?.trim();
   return trimmed ? trimmed : null;
-}
-
-function isOrderStatus(value: string): value is OrderStatus {
-  return ALLOWED_STATUSES.includes(value as OrderStatus);
 }
 
 function isValidUrl(value: string): boolean {

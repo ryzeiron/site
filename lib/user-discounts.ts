@@ -151,3 +151,27 @@ export async function consumeUserDiscount({
 
   return updated.length > 0;
 }
+
+// Commande annulee : la remise consommee par cette commande redevient active.
+// Ne touche qu'une remise "used" liee a cette commande, donc idempotent.
+export async function restoreUserDiscount({
+  discountId,
+  orderId,
+}: {
+  discountId: string;
+  orderId: string;
+}): Promise<boolean> {
+  const updated = await getDb()
+    .update(userDiscounts)
+    .set({ status: "active", orderId: null, usedAt: null })
+    .where(
+      and(
+        eq(userDiscounts.id, discountId),
+        eq(userDiscounts.status, "used"),
+        eq(userDiscounts.orderId, orderId),
+      ),
+    )
+    .returning({ id: userDiscounts.id });
+
+  return updated.length > 0;
+}

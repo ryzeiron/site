@@ -36,6 +36,10 @@ const STATUS_LABEL: Record<string, { label: string; color: string }> = {
   picked_up: { label: "Retirée", color: "bg-fuchsia-500/20 text-fuchsia-200" },
   delivered: { label: "Livrée", color: "bg-emerald-500/20 text-emerald-200" },
   cancelled: { label: "Annulée", color: "bg-red-500/20 text-red-200" },
+  refunded: {
+    label: "Annulée et remboursée",
+    color: "bg-red-500/20 text-red-200",
+  },
 };
 
 function formatDate(iso: string) {

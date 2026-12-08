@@ -217,3 +217,52 @@ export async function decrementSleeveStock(
 
   return updatedItems;
 }
+
+// Inverse de decrementSleeveStock : remet en stock les sleeves d'une commande
+// annulee.
+export async function incrementSleeveStock(
+  items: { sleeveId: string; quantity: number }[],
+) {
+  if (items.length === 0) return [];
+
+  const db = getDb();
+  const restored: { sleeveId: string; quantity: number }[] = [];
+
+  for (const item of items) {
+    if (!item.sleeveId || item.quantity <= 0) continue;
+
+    const catalogSleeve = getCatalogSleeve(item.sleeveId);
+    const [existing] = await getOverrideRows([item.sleeveId], {
+      throwOnError: true,
+    });
+
+    if (!catalogSleeve && !existing) continue;
+
+    const currentStock = existing?.stock ?? catalogSleeve?.defaultStock ?? 0;
+
+    await db
+      .insert(sleeveOverrides)
+      .values({
+        sleeveId: item.sleeveId,
+        priceCents: existing?.priceCents ?? catalogSleeve?.defaultPriceCents ?? 0,
+        stock: currentStock + item.quantity,
+        active: existing?.active ?? catalogSleeve?.active ?? true,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: sleeveOverrides.sleeveId,
+        set: {
+          stock: sql`${sleeveOverrides.stock} + ${item.quantity}`,
+          updatedAt: new Date(),
+        },
+      });
+
+    restored.push({ sleeveId: item.sleeveId, quantity: item.quantity });
+  }
+
+  if (restored.length > 0) {
+    revalidatePublicSleeveCache();
+  }
+
+  return restored;
+}

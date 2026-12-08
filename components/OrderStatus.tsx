@@ -51,6 +51,11 @@ const STATUS_LABELS: Record<string, { title: string; detail: string }> = {
     title: "Colis retiré",
     detail: "Le colis a été récupéré. Merci pour votre commande.",
   },
+  refunded: {
+    title: "Commande annulée et remboursée",
+    detail:
+      "La commande a été annulée et le paiement remboursé sur ton moyen de paiement.",
+  },
 };
 
 const STATUS_STEPS = [
@@ -216,7 +221,8 @@ export default async function OrderStatus({
         <p className="mt-2 text-emerald-100/80">{status.detail}</p>
 
         <div className="mt-5 grid gap-2 sm:grid-cols-5">
-          {STATUS_STEPS.map((step, index) => {
+          {/* Commande annulée : pas de frise d'étapes. */}
+          {(statusKey === "refunded" ? [] : STATUS_STEPS).map((step, index) => {
             const done = index <= activeStepIndex && statusKey !== "pending";
             const current = index === activeStepIndex && statusKey !== "pending";
 
