@@ -384,6 +384,27 @@ export async function releaseStaleCheckoutReservation(
 }
 
 /**
+ * Groupe gardé volontairement (session ouverte, payée sans commande, erreur
+ * Stripe) : on remet updated_at à maintenant pour qu'il ne soit réexaminé
+ * qu'après un nouveau délai et ne bloque pas les groupes plus récents.
+ */
+export async function touchStaleCheckoutReservation(
+  reservationId: string,
+  stripeSessionId: string | null,
+): Promise<number> {
+  const sql = getReservationSql();
+  const rows = (await sql`
+    UPDATE stock_reservations
+    SET updated_at = now()
+    WHERE reservation_id = ${reservationId}
+      AND status = 'reserved'
+      AND stripe_session_id IS NOT DISTINCT FROM ${stripeSessionId}::text
+    RETURNING card_id
+  `) as { card_id: string }[];
+  return rows.length;
+}
+
+/**
  * La commande existe déjà (paiement reçu) mais la réservation est restée
  * 'reserved' : on la passe en 'confirmed' sans toucher au stock.
  */

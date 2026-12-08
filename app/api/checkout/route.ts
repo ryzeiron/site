@@ -1,4 +1,4 @@
-import { NextResponse, after } from "next/server";
+import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { getStripe } from "@/lib/stripe";
 import { auth } from "@/lib/auth";
@@ -268,9 +268,6 @@ export async function POST(request: Request) {
     const checkoutCartId = normalizeCartId(body.cartId);
     const stripe = getStripe();
 
-    // Filet de sécurité (max 1 fois / 10 min), après la réponse
-    after(() => releaseStaleCheckoutReservationsThrottled());
-
     if (checkoutCartId) {
       const releasedPrevious = await expirePreviousCheckoutForCart(
         stripe,
@@ -280,6 +277,11 @@ export async function POST(request: Request) {
         revalidatePublicStockCache();
       }
     }
+
+    // Filet de sécurité (max 1 fois / 10 min), avant la vérification du
+    // stock : dans la requête, pour que l'invalidation du cache soit prise
+    // en compte. Une erreur ne bloque jamais le paiement.
+    await releaseStaleCheckoutReservationsThrottled().catch(() => 0);
 
     if (!body.relay?.code?.trim()) {
       return NextResponse.json(

@@ -23,9 +23,7 @@ export async function GET(request: Request) {
   }
   try {
     const released = await cleanupExpiredCartReservations(30);
-    const staleCheckoutReleased = await releaseStaleCheckoutReservations().catch(
-      () => 0,
-    );
+    const staleCheckoutReleased = await releaseStaleCheckoutReservations();
     return NextResponse.json({ ok: true, released, staleCheckoutReleased });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Erreur";
