@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { isAdmin } from "@/lib/admin/auth";
 import { getDb } from "@/lib/db/client";
 import { orderPreparationItems, orders, stockReservations } from "@/lib/db/schema";
@@ -197,49 +197,23 @@ export async function POST(request: Request) {
       }
     }
 
-    if (shouldSendShippingEmail) {
-      if (!expeditionNumber) {
-        return NextResponse.json(
-          { error: "Numéro de suivi obligatoire pour passer la commande en colis expédié." },
-          { status: 400 },
-        );
-      }
-
-      await sendOrderShippedEmail({
-        to: existingOrder.customerEmail!,
-        customerName: existingOrder.customerName,
-        orderId: existingOrder.stripeSessionId,
-        trackingNumber: expeditionNumber,
-        labelUrl,
-      });
+    if (shouldSendShippingEmail && !expeditionNumber) {
+      return NextResponse.json(
+        { error: "Numéro de suivi obligatoire pour passer la commande en colis expédié." },
+        { status: 400 },
+      );
     }
 
-    if (shouldSendReadyForPickupEmail) {
-      if (!expeditionNumber) {
-        return NextResponse.json(
-          { error: "Numéro de suivi obligatoire pour passer la commande en colis à retirer." },
-          { status: 400 },
-        );
-      }
-
-      await sendOrderReadyForPickupEmail({
-        to: existingOrder.customerEmail!,
-        customerName: existingOrder.customerName,
-        orderId: existingOrder.stripeSessionId,
-        trackingNumber: expeditionNumber,
-        labelUrl,
-      });
+    if (shouldSendReadyForPickupEmail && !expeditionNumber) {
+      return NextResponse.json(
+        { error: "Numéro de suivi obligatoire pour passer la commande en colis à retirer." },
+        { status: 400 },
+      );
     }
 
-    if (shouldSendReviewEmail) {
-      await sendOrderReviewRequestEmail({
-        to: existingOrder.customerEmail!,
-        customerName: existingOrder.customerName,
-        orderId: existingOrder.stripeSessionId,
-      });
-    }
-
-    await db
+    // Mise a jour conditionnelle AVANT les emails : si la commande vient d'etre
+    // annulee et remboursee, on ne la modifie pas et aucun email ne part.
+    const updated = await db
       .update(orders)
       .set({
         status,
@@ -247,7 +221,61 @@ export async function POST(request: Request) {
         mondialRelayLabelUrl: labelUrl,
         mondialRelayError: null,
       })
-      .where(eq(orders.id, orderId));
+      .where(and(eq(orders.id, orderId), ne(orders.status, "refunded")))
+      .returning({ id: orders.id });
+
+    if (updated.length === 0) {
+      return NextResponse.json(
+        { error: "Commande annulée et remboursée : son statut ne peut plus changer." },
+        { status: 409 },
+      );
+    }
+
+    try {
+      if (shouldSendShippingEmail) {
+        await sendOrderShippedEmail({
+          to: existingOrder.customerEmail!,
+          customerName: existingOrder.customerName,
+          orderId: existingOrder.stripeSessionId,
+          trackingNumber: expeditionNumber!,
+          labelUrl,
+        });
+      }
+
+      if (shouldSendReadyForPickupEmail) {
+        await sendOrderReadyForPickupEmail({
+          to: existingOrder.customerEmail!,
+          customerName: existingOrder.customerName,
+          orderId: existingOrder.stripeSessionId,
+          trackingNumber: expeditionNumber!,
+          labelUrl,
+        });
+      }
+
+      if (shouldSendReviewEmail) {
+        await sendOrderReviewRequestEmail({
+          to: existingOrder.customerEmail!,
+          customerName: existingOrder.customerName,
+          orderId: existingOrder.stripeSessionId,
+        });
+      }
+    } catch (emailError) {
+      // Email non parti : on remet la commande comme avant pour que l'admin
+      // puisse relancer (meme comportement qu'avant), sauf si elle a ete
+      // annulee entre-temps.
+      await db
+        .update(orders)
+        .set({
+          status: existingOrder.status,
+          mondialRelayExpeditionNumber:
+            existingOrder.mondialRelayExpeditionNumber,
+          mondialRelayLabelUrl: existingOrder.mondialRelayLabelUrl,
+          mondialRelayError: existingOrder.mondialRelayError,
+        })
+        .where(and(eq(orders.id, orderId), eq(orders.status, status)))
+        .catch(() => undefined);
+      throw emailError;
+    }
 
     if (existingOrder.status !== status) {
       await notifyStatusChange({

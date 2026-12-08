@@ -845,16 +845,17 @@ function buildLoyaltyStats(
   let spent = 0;
   const redeemsByPoints = new Map<number, number>();
 
+  // Les lignes "refund" (commande annulee) ne sont ni un gain ni une depense :
+  // gagnes = commandes et ajouts manuels, depenses = avantages utilises.
   for (const row of ledger) {
-    if (row.delta > 0) {
+    if ((row.reason === "order" || row.reason === "manual") && row.delta > 0) {
       earned += row.delta;
       continue;
     }
 
-    const points = -row.delta;
-    spent += points;
-
-    if (row.reason === "redeem") {
+    if (row.reason === "redeem" && row.delta < 0) {
+      const points = -row.delta;
+      spent += points;
       redeemsByPoints.set(points, (redeemsByPoints.get(points) ?? 0) + 1);
     }
   }

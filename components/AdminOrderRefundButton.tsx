@@ -3,6 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+// Tant que le colis n'est pas parti, les articles sont encore la.
+const RESTOCK_BY_DEFAULT_STATUSES = ["paid", "label_to_create", "label_created"];
+
 type RefundResult = {
   done: string[];
   warnings: string[];
@@ -17,9 +20,11 @@ export default function AdminOrderRefundButton({
   loyaltySpentPoints,
   hasCustomerEmail,
   refunded,
+  status,
 }: {
   orderId: string;
   refunded: boolean;
+  status: string;
   customerLabel: string;
   amountLabel: string | null;
   itemCount: number;
@@ -32,6 +37,9 @@ export default function AdminOrderRefundButton({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RefundResult | null>(null);
+  const [restock, setRestock] = useState(
+    RESTOCK_BY_DEFAULT_STATUSES.includes(status),
+  );
 
   async function refund() {
     setLoading(true);
@@ -41,7 +49,7 @@ export default function AdminOrderRefundButton({
       const response = await fetch("/api/admin/orders/refund", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId }),
+        body: JSON.stringify({ orderId, restock }),
       });
       const data = await response.json().catch(() => ({}));
 
@@ -98,8 +106,7 @@ export default function AdminOrderRefundButton({
   if (refunded) {
     return (
       <div className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-100">
-        Commande annulée et remboursée : le paiement a été remboursé et les
-        articles remis en stock.
+        Commande annulée et remboursée : le paiement a été remboursé.
       </div>
     );
   }
@@ -111,6 +118,7 @@ export default function AdminOrderRefundButton({
           type="button"
           onClick={() => {
             setError(null);
+            setRestock(RESTOCK_BY_DEFAULT_STATUSES.includes(status));
             setOpen(true);
           }}
           className="rounded border border-red-400/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-100 transition hover:bg-red-500/20"
@@ -138,8 +146,9 @@ export default function AdminOrderRefundButton({
           {amountLabel ? ` (${amountLabel})` : ""}.
         </li>
         <li>
-          Remise en stock de {itemCount} article{itemCount > 1 ? "s" : ""}{" "}
-          (cartes et sleeves).
+          {restock
+            ? `Remise en stock de ${itemCount} article${itemCount > 1 ? "s" : ""} (cartes et sleeves).`
+            : "Stock non modifié (articles non remis en stock)."}
         </li>
         {loyaltyEarnedPoints > 0 || loyaltySpentPoints > 0 ? (
           <li>
@@ -163,6 +172,28 @@ export default function AdminOrderRefundButton({
           et notification Discord.
         </li>
       </ul>
+
+      <label className="mt-3 flex items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          checked={restock}
+          onChange={(event) => setRestock(event.target.checked)}
+          disabled={loading}
+        />
+        Remettre les articles en stock
+      </label>
+      {!restock && RESTOCK_BY_DEFAULT_STATUSES.includes(status) ? (
+        <p className="mt-1 text-xs text-red-200">
+          Le colis n&apos;est pas encore parti : sans remise en stock, ces
+          articles disparaissent du stock.
+        </p>
+      ) : null}
+      {restock && !RESTOCK_BY_DEFAULT_STATUSES.includes(status) ? (
+        <p className="mt-1 text-xs text-red-200">
+          Colis déjà parti : ne remets en stock que si les articles sont
+          revenus.
+        </p>
+      ) : null}
 
       <p className="mt-3 text-xs font-semibold text-red-200">
         Le remboursement Stripe ne peut pas être annulé.

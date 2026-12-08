@@ -16,6 +16,7 @@ import { refundOrderPoints } from "@/lib/loyalty";
 import { ORDER_STATUS_LABELS, orderStatusLabel } from "@/lib/order-status";
 import { incrementSleeveStock } from "@/lib/sleeves";
 import { revalidatePublicStockCache } from "@/lib/stock";
+import { releaseConfirmedStockReservation } from "@/lib/stock-reservations";
 import { getStripe } from "@/lib/stripe";
 import { decodeCompactMetadata } from "@/lib/stripe-order-metadata";
 import { restoreUserDiscount } from "@/lib/user-discounts";
@@ -108,7 +109,32 @@ async function refundStripePayment(session: Stripe.Checkout.Session) {
   };
 }
 
-// Inverse exact du webhook : stock_overrides par variante, sans plancher.
+// Statuts ou le colis n'est pas encore parti : remise en stock par defaut.
+const RESTOCK_BY_DEFAULT_STATUSES = ["paid", "label_to_create", "label_created"];
+
+// Commandes avec reservation : on remet exactement les lignes confirmees de
+// cette session Stripe (et on les passe en 'released', donc idempotent).
+async function restoreReservedCardStock(
+  reservationId: string,
+  stripeSessionId: string,
+) {
+  const rows = await releaseConfirmedStockReservation(
+    reservationId,
+    stripeSessionId,
+  );
+  const restored = rows.filter((row) => row.restored);
+  const missing = rows
+    .filter((row) => !row.restored)
+    .map((row) => `${row.cardId} (${row.variant}) x${row.quantity}`);
+
+  if (restored.length > 0) {
+    revalidatePublicStockCache();
+  }
+
+  return { released: rows.length, restored, missing };
+}
+
+// Commandes sans reservation (ancien parcours) : quantites des metadata.
 async function restoreCardStock(items: CompactItem[]) {
   const db = getDb();
   const restored: string[] = [];
@@ -152,9 +178,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Non autorise." }, { status: 401 });
   }
 
-  let body: { orderId?: string };
+  let body: { orderId?: string; restock?: unknown };
   try {
-    body = (await request.json()) as { orderId?: string };
+    body = (await request.json()) as { orderId?: string; restock?: unknown };
   } catch {
     return NextResponse.json({ error: "Requête invalide." }, { status: 400 });
   }
@@ -182,6 +208,13 @@ export async function POST(request: Request) {
       { status: 409 },
     );
   }
+
+  // Un colis deja parti n'est plus en stock : par defaut, pas de remise en
+  // stock pour ces statuts si l'admin n'a rien precise.
+  const restock =
+    typeof body.restock === "boolean"
+      ? body.restock
+      : RESTOCK_BY_DEFAULT_STATUSES.includes(order.status);
 
   // 1) Remboursement Stripe. En cas d'echec, rien d'autre n'est modifie.
   let session: Stripe.Checkout.Session;
@@ -239,39 +272,64 @@ export async function POST(request: Request) {
       : `Remboursement Stripe : ${formatAmount(refund.amountCents)}`,
   ];
 
-  // 2) Remise en stock des cartes et sleeves.
-  try {
-    const { restored, missing } = await restoreCardStock(
-      decodeItems(session.metadata),
-    );
-    if (restored.length > 0) {
-      done.push(`${restored.length} ligne(s) de cartes remise(s) en stock`);
-    }
-    if (missing.length > 0) {
+  // 2) Remise en stock des cartes et sleeves (sauf si l'admin l'a decochee,
+  // ex. colis deja expedie).
+  if (!restock) {
+    done.push("Stock non modifié");
+  } else {
+    const cardItems = decodeItems(session.metadata);
+    const reservationId = metadataValue(metadata.reservation_id);
+    try {
+      if (reservationId) {
+        const { released, restored, missing } = await restoreReservedCardStock(
+          reservationId,
+          session.id,
+        );
+        if (restored.length > 0) {
+          done.push(`${restored.length} ligne(s) de cartes remise(s) en stock`);
+        }
+        if (missing.length > 0) {
+          warnings.push(
+            `Stock introuvable, à corriger à la main : ${missing.join(", ")}`,
+          );
+        }
+        if (released === 0 && cardItems.length > 0) {
+          warnings.push(
+            "Cartes : rien à remettre en stock (réservation introuvable)",
+          );
+        }
+      } else {
+        const { restored, missing } = await restoreCardStock(cardItems);
+        if (restored.length > 0) {
+          done.push(`${restored.length} ligne(s) de cartes remise(s) en stock`);
+        }
+        if (missing.length > 0) {
+          warnings.push(
+            `Cartes introuvables, stock à corriger à la main : ${missing.join(", ")}`,
+          );
+        }
+      }
+    } catch (error) {
       warnings.push(
-        `Cartes introuvables, stock à corriger à la main : ${missing.join(", ")}`,
+        `Remise en stock des cartes échouée : ${errorMessage(error, "erreur inconnue")}`,
       );
     }
-  } catch (error) {
-    warnings.push(
-      `Remise en stock des cartes échouée : ${errorMessage(error, "erreur inconnue")}`,
-    );
-  }
 
-  try {
-    const sleeves = await incrementSleeveStock(
-      decodeSleeves(session.metadata).map(([sleeveId, quantity]) => ({
-        sleeveId,
-        quantity,
-      })),
-    );
-    if (sleeves.length > 0) {
-      done.push(`${sleeves.length} sleeve(s) remis en stock`);
+    try {
+      const sleeves = await incrementSleeveStock(
+        decodeSleeves(session.metadata).map(([sleeveId, quantity]) => ({
+          sleeveId,
+          quantity,
+        })),
+      );
+      if (sleeves.length > 0) {
+        done.push(`${sleeves.length} sleeve(s) remis en stock`);
+      }
+    } catch (error) {
+      warnings.push(
+        `Remise en stock des sleeves échouée : ${errorMessage(error, "erreur inconnue")}`,
+      );
     }
-  } catch (error) {
-    warnings.push(
-      `Remise en stock des sleeves échouée : ${errorMessage(error, "erreur inconnue")}`,
-    );
   }
 
   // 3) Fidelite et remise client.
@@ -342,6 +400,11 @@ export async function POST(request: Request) {
         inline: true,
       },
       { name: "Montant remboursé", value: formatAmount(refund.amountCents), inline: true },
+      {
+        name: "Stock",
+        value: restock ? "Articles remis en stock" : "Stock non modifié",
+        inline: true,
+      },
       { name: "Fait", value: done.join("\n"), inline: false },
       ...(warnings.length > 0
         ? [

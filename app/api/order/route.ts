@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { isAdmin } from "@/lib/admin/auth";
 import { getDb } from "@/lib/db/client";
 import { orders } from "@/lib/db/schema";
@@ -104,17 +104,11 @@ export async function POST(request: Request) {
           { status: 400 },
         );
       }
-
-      await sendOrderShippedEmail({
-        to: existingOrder.customerEmail,
-        customerName: existingOrder.customerName,
-        orderId: existingOrder.stripeSessionId,
-        trackingNumber: expeditionNumber,
-        labelUrl,
-      });
     }
 
-    await db
+    // Mise a jour conditionnelle AVANT l'email : une commande annulee et
+    // remboursee entre-temps n'est pas modifiee et aucun email ne part.
+    const updated = await db
       .update(orders)
       .set({
         status,
@@ -122,7 +116,42 @@ export async function POST(request: Request) {
         mondialRelayLabelUrl: labelUrl,
         mondialRelayError: null,
       })
-      .where(eq(orders.id, orderId));
+      .where(and(eq(orders.id, orderId), ne(orders.status, "refunded")))
+      .returning({ id: orders.id });
+
+    if (updated.length === 0) {
+      return NextResponse.json(
+        { error: "Commande annulée et remboursée : son statut ne peut plus changer." },
+        { status: 409 },
+      );
+    }
+
+    if (shouldSendShippingEmail) {
+      try {
+        await sendOrderShippedEmail({
+          to: existingOrder.customerEmail!,
+          customerName: existingOrder.customerName,
+          orderId: existingOrder.stripeSessionId,
+          trackingNumber: expeditionNumber!,
+          labelUrl,
+        });
+      } catch (emailError) {
+        // Email non parti : on remet la commande comme avant pour pouvoir
+        // relancer, sauf si elle a ete annulee entre-temps.
+        await db
+          .update(orders)
+          .set({
+            status: existingOrder.status,
+            mondialRelayExpeditionNumber:
+              existingOrder.mondialRelayExpeditionNumber,
+            mondialRelayLabelUrl: existingOrder.mondialRelayLabelUrl,
+            mondialRelayError: existingOrder.mondialRelayError,
+          })
+          .where(and(eq(orders.id, orderId), eq(orders.status, status)))
+          .catch(() => undefined);
+        throw emailError;
+      }
+    }
 
     return NextResponse.json({
       ok: true,

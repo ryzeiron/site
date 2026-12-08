@@ -672,6 +672,7 @@ export default async function AdminOrdersPage({
               <AdminOrderRefundButton
                 orderId={order.id}
                 refunded={order.status === "refunded"}
+                status={order.status}
                 customerLabel={`${order.customerName ?? "Client"} - ${order.customerEmail ?? "email inconnu"}`}
                 amountLabel={refundAmountLabel(orderContents.get(order.id))}
                 itemCount={orderContents.get(order.id)?.totalQuantity ?? 0}

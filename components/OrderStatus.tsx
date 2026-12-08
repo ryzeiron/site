@@ -176,7 +176,9 @@ export default async function OrderStatus({
   // Le metadata Stripe dit si la commande vient d'un compte, meme avant que le
   // webhook ait cree la ligne en base : c'est ce qui distingue "points a venir"
   // d'une commande invite, qui n'en aura jamais.
-  const expectsLoyalty = Boolean(session?.metadata?.user_id) && !loyalty;
+  const isRefunded = statusKey === "refunded";
+  const expectsLoyalty =
+    Boolean(session?.metadata?.user_id) && !loyalty && !isRefunded;
 
   if (!session && !order) {
     return (
@@ -276,7 +278,14 @@ export default async function OrderStatus({
         ) : null}
       </section>
 
-      {loyalty ? (
+      {/* Commande annulée : pas de "+X points gagnés" ni d'animation. */}
+      {loyalty && isRefunded && (loyalty.earned > 0 || loyalty.spent > 0) ? (
+        <section className="mt-6 rounded-2xl border border-white/10 bg-zinc-900/70 p-5 text-sm text-zinc-300">
+          Points annulés.
+        </section>
+      ) : null}
+
+      {loyalty && !isRefunded ? (
         <LoyaltyRewardAnimation
           earned={loyalty.earned}
           spent={loyalty.spent}

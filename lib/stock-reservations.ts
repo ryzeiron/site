@@ -343,3 +343,61 @@ export async function getCartReservations(
     quantity: r.quantity,
   }));
 }
+
+/**
+ * Annulation d'une commande payée : remet en stock exactement ce que la
+ * réservation confirmée avait retiré, et passe ces lignes en 'released' dans
+ * la même requête. Idempotent : une ligne déjà 'released' n'est plus touchée.
+ * `restored` est false si la ligne stock_overrides n'existe plus (stock à
+ * corriger à la main).
+ */
+export async function releaseConfirmedStockReservation(
+  reservationId: string,
+  stripeSessionId: string,
+): Promise<
+  { cardId: string; variant: string; quantity: number; restored: boolean }[]
+> {
+  const sql = getReservationSql();
+  const rows = (await sql`
+    WITH released AS (
+      UPDATE stock_reservations
+      SET status = 'released',
+          updated_at = now()
+      WHERE reservation_id = ${reservationId}
+        AND stripe_session_id = ${stripeSessionId}
+        AND status = 'confirmed'
+      RETURNING card_id, variant, quantity
+    ),
+    restored AS (
+      UPDATE stock_overrides
+      SET stock = stock_overrides.stock + released.quantity,
+          updated_at = now()
+      FROM released
+      WHERE stock_overrides.card_id = released.card_id
+        AND stock_overrides.variant = released.variant
+      RETURNING stock_overrides.card_id, stock_overrides.variant
+    )
+    SELECT
+      released.card_id,
+      released.variant,
+      released.quantity,
+      EXISTS (
+        SELECT 1 FROM restored
+        WHERE restored.card_id = released.card_id
+          AND restored.variant = released.variant
+      ) AS restored
+    FROM released
+  `) as {
+    card_id: string;
+    variant: string;
+    quantity: number;
+    restored: boolean;
+  }[];
+
+  return rows.map((r) => ({
+    cardId: r.card_id,
+    variant: r.variant,
+    quantity: Number(r.quantity),
+    restored: Boolean(r.restored),
+  }));
+}
