@@ -449,6 +449,36 @@ export async function POST(request: Request) {
   const reservationId = metadata.reservation_id;
   const db = getDb();
 
+  if (event.type === "checkout.session.expired") {
+    // Libération d'abord, trace ensuite : si la base plante, on répond 500
+    // et Stripe renvoie l'événement. La libération est idempotente.
+    let released = 0;
+    if (reservationId) {
+      try {
+        released = await releaseStockReservation(reservationId, session.id);
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Erreur libération stock.";
+        return NextResponse.json({ error: message }, { status: 500 });
+      }
+      if (released > 0) {
+        revalidatePublicStockCache();
+      }
+    }
+
+    await db
+      .insert(processedEvents)
+      .values({ eventId: event.id })
+      .onConflictDoNothing()
+      .catch(() => {});
+
+    return NextResponse.json({
+      received: true,
+      expired: true,
+      reservationReleased: released > 0,
+    });
+  }
+
   const seen = await db
     .insert(processedEvents)
     .values({ eventId: event.id })
@@ -472,22 +502,7 @@ export async function POST(request: Request) {
         await removeCartSnapshotFromSession(session).catch(() => {});
         return NextResponse.json({ received: true, duplicate: true });
       }
-    } else {
-      return NextResponse.json({ received: true, duplicate: true });
     }
-  }
-
-  if (event.type === "checkout.session.expired") {
-    if (reservationId) {
-      await releaseStockReservation(reservationId);
-      revalidatePublicStockCache();
-    }
-
-    return NextResponse.json({
-      received: true,
-      expired: true,
-      reservationReleased: Boolean(reservationId),
-    });
   }
 
   const items = decodeItems(session.metadata);

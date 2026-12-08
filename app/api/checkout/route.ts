@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { randomUUID } from "crypto";
 import { getStripe } from "@/lib/stripe";
 import { auth } from "@/lib/auth";
@@ -30,6 +30,7 @@ import {
   releaseStockReservation,
   reserveStockItems,
 } from "@/lib/stock-reservations";
+import { releaseStaleCheckoutReservationsThrottled } from "@/lib/stale-reservations";
 import { encodeCompactMetadata } from "@/lib/stripe-order-metadata";
 
 type Country = "FR" | "BE" | "LU" | "NL" | "ES" | "PT" | "DE" | "IT" | "AT";
@@ -266,6 +267,9 @@ export async function POST(request: Request) {
 
     const checkoutCartId = normalizeCartId(body.cartId);
     const stripe = getStripe();
+
+    // Filet de sécurité (max 1 fois / 10 min), après la réponse
+    after(() => releaseStaleCheckoutReservationsThrottled());
 
     if (checkoutCartId) {
       const releasedPrevious = await expirePreviousCheckoutForCart(

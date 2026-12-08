@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { getCard, resolveVariant, type VariantKey } from "@/lib/catalog";
 import { applyStockOverrides } from "@/lib/stock";
 import {
@@ -6,6 +6,7 @@ import {
   releaseCartReservation,
   syncCartReservation,
 } from "@/lib/stock-reservations";
+import { releaseStaleCheckoutReservationsThrottled } from "@/lib/stale-reservations";
 
 type SyncBody = {
   cartId?: string;
@@ -31,6 +32,8 @@ export async function POST(request: Request) {
   if (Math.random() < 0.1) {
     void cleanupExpiredCartReservations(30).catch(() => {});
   }
+  // Paiements abandonnés > 2 h (max 1 fois / 10 min), après la réponse
+  after(() => releaseStaleCheckoutReservationsThrottled());
 
   const rawItems = Array.isArray(body.items) ? body.items : [];
 
