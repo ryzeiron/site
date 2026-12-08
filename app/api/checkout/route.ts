@@ -27,6 +27,7 @@ import {
 import {
   attachStockReservationSession,
   getReservedStockReservationSessionIds,
+  hasRecentUnattachedReservation,
   releaseStockReservation,
   reserveStockItems,
 } from "@/lib/stock-reservations";
@@ -160,6 +161,12 @@ async function expirePreviousCheckoutForCart(
     }
 
     releasable.push(sessionId);
+  }
+
+  if (await hasRecentUnattachedReservation(cartId)) {
+    throw new Error(
+      "Un paiement est déjà en cours pour ce panier, réessaie dans un instant.",
+    );
   }
 
   let released = await releaseStockReservation(cartId, null);

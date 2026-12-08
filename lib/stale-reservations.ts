@@ -56,7 +56,7 @@ async function verdictForSessionId(
     const session = await stripe.checkout.sessions.retrieve(
       sessionId,
       {},
-      { timeout },
+      { timeout, maxNetworkRetries: 0 },
     );
     return sessionVerdict(session);
   } catch (error) {
@@ -87,7 +87,7 @@ async function verdictWithoutSessionId(
     const paidIds: string[] = [];
     for await (const session of stripe.checkout.sessions.list(
       { created: { gte, lte }, limit: 100 },
-      { timeout },
+      { timeout, maxNetworkRetries: 0 },
     )) {
       seen += 1;
       if (session.metadata?.reservation_id === group.reservationId) {

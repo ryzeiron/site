@@ -275,7 +275,14 @@ export async function POST(request: Request) {
   if (!restock) {
     // Lignes restees 'reserved' (webhook sans confirmation) : on les confirme
     // pour que le filet de securite ne les remette pas en stock plus tard.
-    await confirmSessionStockReservation(session.id).catch(() => 0);
+    // En cas d'echec, on previent : sinon ces cartes (deja parties chez le
+    // client) pourraient revenir en stock par le filet de securite.
+    await confirmSessionStockReservation(session.id).catch(() => {
+      warnings.push(
+        "Réservation non confirmée : vérifie que ces cartes ne reviennent pas en stock.",
+      );
+      return 0;
+    });
     done.push("Stock non modifié");
   } else {
     const cardItems = decodeItems(session.metadata);

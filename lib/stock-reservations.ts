@@ -512,6 +512,26 @@ export async function attachStockReservationSession(
   `;
 }
 
+// Lignes reservees sans session Stripe creees il y a moins de 2 minutes :
+// un autre paiement de ce panier est en train d'etre cree (deux onglets,
+// double clic). Les liberer volerait la reservation de cet autre paiement.
+export async function hasRecentUnattachedReservation(
+  reservationId: string,
+  seconds = 120,
+): Promise<boolean> {
+  const sql = getReservationSql();
+  const rows = (await sql`
+    SELECT 1
+    FROM stock_reservations
+    WHERE reservation_id = ${reservationId}
+      AND status = 'reserved'
+      AND stripe_session_id IS NULL
+      AND created_at > now() - make_interval(secs => ${seconds})
+    LIMIT 1
+  `) as unknown[];
+  return rows.length > 0;
+}
+
 export async function getReservedStockReservationSessionIds(
   reservationId: string,
 ): Promise<string[]> {

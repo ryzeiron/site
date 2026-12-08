@@ -821,7 +821,10 @@ function VariantEditor({
 
     const nextStock = Number.parseInt(draft.stockValue, 10);
     const nextPrice = Number.parseFloat(draft.priceValue.replace(",", "."));
-    const nextStockValid = Number.isInteger(nextStock) && nextStock >= 0;
+    // Un stock negatif (vente Whatnot sur une carte reservee sur le site) est
+    // accepte tant qu'on ne le modifie pas : sinon l'ecart serait perdu.
+    const nextStockValid =
+      Number.isInteger(nextStock) && (nextStock >= 0 || nextStock === variant.stock);
     const nextPriceValid = Number.isFinite(nextPrice) && nextPrice >= 0;
     const nextStockChanged = nextStock !== variant.stock;
     const nextPriceChanged = Math.abs(nextPrice - variant.price) > 0.0001;
@@ -884,7 +887,9 @@ function VariantEditor({
   function adjustStock(delta: number) {
     const current = Number.parseInt(stockValue, 10);
     const base = Number.isInteger(current) ? current : variant.stock;
-    updateDraft({ stockValue: String(Math.max(0, base + delta)) });
+    // Plancher : 0, ou le stock negatif d'origine (jamais en dessous).
+    const floor = Math.min(0, variant.stock);
+    updateDraft({ stockValue: String(Math.max(floor, base + delta)) });
   }
 
   useEffect(() => {
@@ -911,7 +916,8 @@ function VariantEditor({
 
   const currentStock = Number.parseInt(stockValue, 10);
   const currentPrice = Number.parseFloat(priceValue.replace(",", "."));
-  const stockValid = Number.isInteger(currentStock) && currentStock >= 0;
+  const stockValid =
+    Number.isInteger(currentStock) && (currentStock >= 0 || currentStock === variant.stock);
   const priceValid = Number.isFinite(currentPrice) && currentPrice >= 0;
 
   const stockChanged = currentStock !== variant.stock;
@@ -1025,6 +1031,12 @@ function VariantEditor({
                   +
                 </button>
               </div>
+              {variant.stock < 0 && currentStock === variant.stock ? (
+                <div className="mt-1 text-xs text-amber-200">
+                  Vendue ailleurs (Whatnot) mais encore réservée sur le site : reviendra à 0
+                  quand la réservation sera libérée.
+                </div>
+              ) : null}
               {!stockValid ? (
                 <div className="mt-1 text-xs text-red-300">Stock invalide</div>
               ) : null}
