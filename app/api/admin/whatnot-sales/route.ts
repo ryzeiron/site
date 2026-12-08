@@ -11,6 +11,7 @@ import {
   loadImportedKeys,
   matchSalesLines,
   parseWhatnotSales,
+  shortfallWarning,
 } from "@/lib/whatnot-sales";
 
 export const runtime = "nodejs";
@@ -82,12 +83,17 @@ export async function POST(request: Request) {
     };
 
     if (action === "preview") {
+      const groups = await buildSalesGroups(fresh);
+      const shortfall = groups
+        .filter((group) => !group.error)
+        .reduce((sum, group) => sum + group.shortfall, 0);
       return NextResponse.json({
         ok: true,
         action,
         tableMissing,
         warning: tableMissing ? MIGRATION_MESSAGE : null,
-        groups: await buildSalesGroups(fresh),
+        shortfallWarning: shortfall > 0 ? shortfallWarning(shortfall) : null,
+        groups,
         ...common,
       });
     }
@@ -104,21 +110,33 @@ export async function POST(request: Request) {
     if (success.length > 0) revalidatePublicStockCache();
 
     const units = success.reduce((sum, group) => sum + group.quantity, 0);
-    const listed = success.slice(0, 12).map(
-      (group) =>
-        `${group.name} ${group.number} (${group.rarity}) : ${group.currentStock} → ${group.newStock}`,
-    );
+    const shortfall = success.reduce((sum, group) => sum + group.shortfall, 0);
+    const toCheck = success.filter((group) => group.shortfall > 0);
+    // Cartes a verifier en premier dans la liste Discord
+    const listed = [...toCheck, ...success.filter((group) => group.shortfall === 0)]
+      .slice(0, 12)
+      .map(
+        (group) =>
+          `${group.name} ${group.number} (${group.rarity}) : ${group.currentStock} → ${group.newStock}${
+            group.shortfall > 0 ? ` (${shortfallWarning(group.shortfall)})` : ""
+          }`,
+      );
     if (success.length > listed.length) listed.push(`… et ${success.length - listed.length} autre(s)`);
 
     await sendDiscordNotification("stock", {
-      title: "Ventes Whatnot retirées du stock",
+      title:
+        shortfall > 0
+          ? "Ventes Whatnot retirées du stock - à vérifier"
+          : "Ventes Whatnot retirées du stock",
       description: `[Ouvrir l'admin stock](${discordAdminUrl("/admin")})`,
+      color: shortfall > 0 ? 0xf59e0b : undefined,
       fields: [
         {
           name: "Résumé",
           value: [
             `${units} carte(s) retirée(s) sur ${success.length} référence(s)`,
             `Fichier : ${file.name}`,
+            shortfall > 0 ? shortfallWarning(shortfall) : "",
             alreadyImported.length + skippedLines > 0
               ? `${alreadyImported.length + skippedLines} ligne(s) déjà importée(s), ignorée(s)`
               : "",
@@ -138,6 +156,7 @@ export async function POST(request: Request) {
       action,
       tableMissing: false,
       warning: null,
+      shortfallWarning: shortfall > 0 ? shortfallWarning(shortfall) : null,
       groups: applied,
       skippedLines,
       units,

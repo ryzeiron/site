@@ -9,7 +9,7 @@ export const runtime = "nodejs";
  * paiements abandonnés (>2 h). Sécurité : header CRON_SECRET obligatoire.
  */
 export async function GET(request: Request) {
-  const secret = process.env.CRON_SECRET;
+  const secret = process.env.CRON_SECRET?.trim();
   if (!secret) {
     // Sans secret configuré, la route reste fermée
     return NextResponse.json(
@@ -23,7 +23,10 @@ export async function GET(request: Request) {
   }
   try {
     const released = await cleanupExpiredCartReservations(30);
-    const staleCheckoutReleased = await releaseStaleCheckoutReservations();
+    const staleCheckoutReleased = await releaseStaleCheckoutReservations({
+      maxGroups: 25,
+      budgetMs: 20_000,
+    });
     return NextResponse.json({ ok: true, released, staleCheckoutReleased });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Erreur";

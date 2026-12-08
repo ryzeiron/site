@@ -141,7 +141,9 @@ export const useCart = create<CartState>()(
       setQuantity: (cardId, variant, quantity, maxStock) =>
         set((state) => {
           let nextItems: CartItem[];
-          if (quantity <= 0) {
+          // Stock negatif possible (vente Whatnot pendant une reservation) :
+          // traite comme une rupture.
+          if (quantity <= 0 || (maxStock !== undefined && maxStock <= 0)) {
             nextItems = state.items.filter(
               (i) =>
                 !(

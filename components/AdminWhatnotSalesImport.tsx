@@ -14,6 +14,9 @@ type Group = {
   newStock: number;
   lines: number;
   matchedBy: ("sku" | "titre")[];
+  // Vendus sur Whatnot au-dela du stock disponible (reserves ou deja vendus
+  // sur le site)
+  shortfall?: number;
   error?: string;
 };
 
@@ -23,6 +26,7 @@ type SalesResult = {
   fileName: string;
   tableMissing: boolean;
   warning: string | null;
+  shortfallWarning?: string | null;
   columns: {
     sku: string | null;
     title: string | null;
@@ -129,6 +133,15 @@ export default function AdminWhatnotSalesImport() {
             </p>
           ) : null}
 
+          {result.shortfallWarning ? (
+            <p className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+              {result.shortfallWarning}. Une carte réservée dans un panier ou un
+              paiement du site reviendra à 0 (et non en vente) quand la réservation
+              sera libérée ; si elle est aussi payée sur le site, elle a été vendue deux
+              fois.
+            </p>
+          ) : null}
+
           {applied ? (
             <p className="rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-100">
               Stock mis à jour : {result.units ?? 0} carte(s) retirée(s) sur{" "}
@@ -208,15 +221,18 @@ export default function AdminWhatnotSalesImport() {
                           className={`px-3 py-2 text-right font-semibold ${
                             group.error
                               ? "text-red-300"
-                              : !applied && group.quantity > group.currentStock
+                              : (group.shortfall ?? 0) > 0
                                 ? "text-amber-300"
                                 : "text-emerald-300"
                           }`}
                         >
                           {group.error ? "-" : group.newStock}
-                          {!applied && !group.error && group.quantity > group.currentStock
-                            ? " (stock insuffisant)"
-                            : ""}
+                          {!group.error && (group.shortfall ?? 0) > 0 ? (
+                            <span className="block text-xs font-normal">
+                              {group.shortfall} exemplaire(s) réservé(s) ou déjà vendu(s)
+                              sur le site : à vérifier
+                            </span>
+                          ) : null}
                         </td>
                       </tr>
                     ))}

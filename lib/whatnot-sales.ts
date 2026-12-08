@@ -1,10 +1,10 @@
 import "server-only";
 import crypto from "node:crypto";
-import { inArray, sql } from "drizzle-orm";
+import { and, inArray, sql } from "drizzle-orm";
 import { getSerie, listVariants, type Card } from "./catalog";
 import { getCardsByIds } from "./custom-cards";
 import { getDb } from "./db/client";
-import { whatnotSaleImports } from "./db/schema";
+import { stockReservations, whatnotSaleImports } from "./db/schema";
 import { applyStockOverrides } from "./stock";
 import { getInStockCandidates, whatnotTitle } from "./whatnot-export";
 
@@ -493,8 +493,53 @@ export type SalesGroup = {
   newStock: number;
   lines: number;
   matchedBy: ("sku" | "titre")[];
+  // Exemplaires vendus sur Whatnot au-dela du stock disponible : reserves
+  // dans un panier / paiement du site, ou deja vendus sur le site.
+  shortfall: number;
   error?: string;
 };
+
+// Message affiche (apercu, resultat, Discord) quand shortfall > 0.
+export function shortfallWarning(count: number) {
+  return `${count} exemplaire(s) réservé(s) ou déjà vendu(s) sur le site : à vérifier`;
+}
+
+// stock_overrides.stock est le stock DISPONIBLE (reservations en cours deja
+// deduites). Si Whatnot vend plus que ce disponible, le stock peut passer
+// sous 0, au plus de la quantite reservee : la liberation de ces
+// reservations le ramene alors a 0 au lieu de remettre en vente une carte
+// partie. Le stock ne remonte jamais a cause d'une vente.
+function projectedStock(current: number, quantity: number, reserved: number) {
+  return Math.min(current, Math.max(-reserved, current - quantity));
+}
+
+function shortfallOf(previousStock: number, quantity: number) {
+  return Math.max(0, quantity - Math.max(0, previousStock));
+}
+
+// Quantites reservees en cours (panier ou paiement) par carte / variante.
+async function loadActiveReservations(cardIds: string[]) {
+  const reserved = new Map<string, number>();
+  if (cardIds.length === 0) return reserved;
+  const rows = await getDb()
+    .select({
+      cardId: stockReservations.cardId,
+      variant: stockReservations.variant,
+      quantity: sql<number>`COALESCE(SUM(${stockReservations.quantity}), 0)::integer`,
+    })
+    .from(stockReservations)
+    .where(
+      and(
+        inArray(stockReservations.cardId, cardIds),
+        inArray(stockReservations.status, ["cart", "reserved"]),
+      ),
+    )
+    .groupBy(stockReservations.cardId, stockReservations.variant);
+  for (const row of rows) {
+    reserved.set(`${row.cardId}\u0000${row.variant}`, Number(row.quantity));
+  }
+  return reserved;
+}
 
 type GroupDetail = {
   group: SalesGroup;
@@ -515,7 +560,10 @@ async function collectSalesGroups(lines: MatchedLine[]): Promise<GroupDetail[]> 
   }
 
   const ids = Array.from(new Set(lines.map((line) => line.cardId)));
-  const rawCards = await getCardsByIds(ids);
+  const [rawCards, reservedByKey] = await Promise.all([
+    getCardsByIds(ids),
+    loadActiveReservations(ids),
+  ]);
   const cards = new Map(
     (await applyStockOverrides(Array.from(rawCards.values()))).map(
       (card) => [card.id, card] as const,
@@ -551,6 +599,7 @@ async function collectSalesGroups(lines: MatchedLine[]): Promise<GroupDetail[]> 
           newStock: 0,
           lines: groupLines.length,
           matchedBy,
+          shortfall: 0,
           error: card
             ? "Variante introuvable sur le site : stock non modifié"
             : "Carte introuvable sur le site : stock non modifié",
@@ -562,6 +611,7 @@ async function collectSalesGroups(lines: MatchedLine[]): Promise<GroupDetail[]> 
     }
 
     const currentStock = entry.variant.stock;
+    const reserved = reservedByKey.get(`${cardId}\u0000${variant}`) ?? 0;
     result.push({
       group: {
         cardId,
@@ -572,9 +622,10 @@ async function collectSalesGroups(lines: MatchedLine[]): Promise<GroupDetail[]> 
         rarity: entry.variant.rarity,
         currentStock,
         quantity,
-        newStock: Math.max(0, currentStock - quantity),
+        newStock: projectedStock(currentStock, quantity, reserved),
         lines: groupLines.length,
         matchedBy,
+        shortfall: shortfallOf(currentStock, quantity),
       },
       lines: groupLines,
       baseStock: baseEntry.variant.stock,
@@ -606,7 +657,8 @@ type ApplyRow = {
 // Une requete SQL par carte / variante, donc atomique : les lignes sont
 // enregistrees (ON CONFLICT DO NOTHING : jamais deux fois, meme en cas de
 // double clic) ET le stock baisse de la somme des lignes vraiment ajoutees
-// (jamais sous 0), ou rien du tout en cas d'erreur.
+// (sous 0 seulement a hauteur des reservations en cours, voir
+// projectedStock), ou rien du tout en cas d'erreur.
 async function applyGroup(detail: GroupDetail, baseStock: number) {
   const { cardId, variant } = detail.group;
   const values = sql.join(
@@ -631,13 +683,25 @@ async function applyGroup(detail: GroupDetail, baseStock: number) {
     previous AS (
       SELECT stock FROM stock_overrides WHERE card_id = ${cardId} AND variant = ${variant}
     ),
+    reserved AS (
+      SELECT COALESCE(SUM(quantity), 0)::integer AS quantity
+      FROM stock_reservations
+      WHERE card_id = ${cardId} AND variant = ${variant}
+        AND status IN ('cart', 'reserved')
+    ),
     updated AS (
       INSERT INTO stock_overrides (card_id, variant, stock, updated_at)
       SELECT ${cardId}, ${variant}, GREATEST(0, ${baseStock}::integer - total.quantity), now()
       FROM total
       WHERE total.line_count > 0
       ON CONFLICT (card_id, variant) DO UPDATE SET
-        stock = GREATEST(0, stock_overrides.stock - (SELECT quantity FROM total)),
+        stock = LEAST(
+          stock_overrides.stock,
+          GREATEST(
+            -(SELECT quantity FROM reserved),
+            stock_overrides.stock - (SELECT quantity FROM total)
+          )
+        ),
         updated_at = now()
       RETURNING stock
     )
@@ -681,6 +745,7 @@ export async function applySalesLines(lines: MatchedLine[]) {
         quantity: outcome.quantity,
         lines: outcome.lineCount,
         newStock: outcome.newStock,
+        shortfall: shortfallOf(outcome.previousStock, outcome.quantity),
       });
     } catch (error) {
       applied.push({

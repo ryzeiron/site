@@ -42,6 +42,9 @@ export async function insertAttempt(
 ): Promise<string> {
   const id = randomUUID();
   await getDb().insert(adminLoginAttempts).values({ id, scope, ip, success });
+  // Menage opportuniste (1 fois sur 50) : pas de timer, la table reste petite
+  // meme sans connexion admin.
+  if (Math.random() < 1 / 50) await cleanupOldAttempts();
   return id;
 }
 
@@ -157,7 +160,8 @@ export async function hasSucceededBefore(
   }
 }
 
-// Menage des vieilles tentatives (appele lors d'une connexion admin reussie).
+// Menage des vieilles tentatives (connexion admin reussie, et 1 insertion
+// sur 50).
 // Les reussites admin sont gardees 90 jours pour detecter les nouvelles IP.
 export async function cleanupOldAttempts() {
   const now = Date.now();

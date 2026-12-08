@@ -198,7 +198,10 @@ function stockLabel(stock: number, hidden: boolean) {
 export default function AdminStockRow({ card }: { card: Card }) {
   const router = useRouter();
   const variants = buildVariants(card);
-  const totalStock = variants.reduce((total, variant) => total + variant.stock, 0);
+  const totalStock = variants.reduce(
+    (total, variant) => total + Math.max(0, variant.stock),
+    0,
+  );
   const hiddenCount = variants.filter((variant) => variant.hidden).length;
   const modifiedCount = variants.filter((variant) => variant.modified).length;
   const [showAddForm, setShowAddForm] = useState(false);

@@ -16,7 +16,10 @@ import { refundOrderPoints } from "@/lib/loyalty";
 import { ORDER_STATUS_LABELS, orderStatusLabel } from "@/lib/order-status";
 import { incrementSleeveStock } from "@/lib/sleeves";
 import { revalidatePublicStockCache } from "@/lib/stock";
-import { releaseConfirmedStockReservation } from "@/lib/stock-reservations";
+import {
+  confirmSessionStockReservation,
+  releaseConfirmedStockReservation,
+} from "@/lib/stock-reservations";
 import { getStripe } from "@/lib/stripe";
 import { decodeCompactMetadata } from "@/lib/stripe-order-metadata";
 import { restoreUserDiscount } from "@/lib/user-discounts";
@@ -112,16 +115,11 @@ async function refundStripePayment(session: Stripe.Checkout.Session) {
 // Statuts ou le colis n'est pas encore parti : remise en stock par defaut.
 const RESTOCK_BY_DEFAULT_STATUSES = ["paid", "label_to_create", "label_created"];
 
-// Commandes avec reservation : on remet exactement les lignes confirmees de
-// cette session Stripe (et on les passe en 'released', donc idempotent).
-async function restoreReservedCardStock(
-  reservationId: string,
-  stripeSessionId: string,
-) {
-  const rows = await releaseConfirmedStockReservation(
-    reservationId,
-    stripeSessionId,
-  );
+// Commandes avec reservation : on remet exactement les lignes de cette
+// session Stripe (confirmees, ou encore 'reserved' si le webhook ne les a pas
+// confirmees) et on les passe en 'released', donc idempotent.
+async function restoreReservedCardStock(stripeSessionId: string) {
+  const rows = await releaseConfirmedStockReservation(stripeSessionId);
   const restored = rows.filter((row) => row.restored);
   const missing = rows
     .filter((row) => !row.restored)
@@ -275,6 +273,9 @@ export async function POST(request: Request) {
   // 2) Remise en stock des cartes et sleeves (sauf si l'admin l'a decochee,
   // ex. colis deja expedie).
   if (!restock) {
+    // Lignes restees 'reserved' (webhook sans confirmation) : on les confirme
+    // pour que le filet de securite ne les remette pas en stock plus tard.
+    await confirmSessionStockReservation(session.id).catch(() => 0);
     done.push("Stock non modifié");
   } else {
     const cardItems = decodeItems(session.metadata);
@@ -282,7 +283,6 @@ export async function POST(request: Request) {
     try {
       if (reservationId) {
         const { released, restored, missing } = await restoreReservedCardStock(
-          reservationId,
           session.id,
         );
         if (restored.length > 0) {
@@ -295,7 +295,7 @@ export async function POST(request: Request) {
         }
         if (released === 0 && cardItems.length > 0) {
           warnings.push(
-            "Cartes : rien à remettre en stock (réservation introuvable)",
+            "Cartes : aucune réservation trouvée pour cette commande, rien n'a été remis en stock. Vérifie le stock de ces cartes à la main.",
           );
         }
       } else {

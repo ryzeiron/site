@@ -110,18 +110,38 @@ function normalizeCartId(value: unknown) {
   return CART_ID_RE.test(cartId) ? cartId : null;
 }
 
+const CHECKOUT_UNAVAILABLE_MESSAGE =
+  "Le paiement est momentanément indisponible, réessaie dans un instant.";
+
+// Libère les réservations des paiements précédents de ce panier, seulement
+// pour les sessions vérifiées (expirées, ouvertes puis expirées, inconnues de
+// Stripe), plus les lignes jamais rattachées à une session. Une session payée
+// ou impossible à vérifier garde sa réservation.
 async function expirePreviousCheckoutForCart(
   stripe: ReturnType<typeof getStripe>,
   cartId: string,
 ) {
   const sessionIds = await getReservedStockReservationSessionIds(cartId);
+  const releasable: string[] = [];
 
   for (const sessionId of sessionIds) {
-    const session = await stripe.checkout.sessions
-      .retrieve(sessionId)
-      .catch(() => null);
+    if (!sessionId.startsWith("cs_")) {
+      // Pas un id Stripe : aucune session ne pourra être payée
+      releasable.push(sessionId);
+      continue;
+    }
 
-    if (!session) continue;
+    let session: Awaited<ReturnType<typeof stripe.checkout.sessions.retrieve>>;
+    try {
+      session = await stripe.checkout.sessions.retrieve(sessionId);
+    } catch (error) {
+      // Session inconnue de Stripe : elle ne sera jamais payée
+      if ((error as { code?: string } | null)?.code === "resource_missing") {
+        releasable.push(sessionId);
+        continue;
+      }
+      throw new Error(CHECKOUT_UNAVAILABLE_MESSAGE);
+    }
 
     if (session.payment_status === "paid" || session.status === "complete") {
       throw new Error(
@@ -138,9 +158,15 @@ async function expirePreviousCheckoutForCart(
         }
       });
     }
+
+    releasable.push(sessionId);
   }
 
-  return releaseStockReservation(cartId);
+  let released = await releaseStockReservation(cartId, null);
+  for (const sessionId of releasable) {
+    released += await releaseStockReservation(cartId, sessionId);
+  }
+  return released;
 }
 
 function encodeItems(
@@ -902,8 +928,9 @@ export async function POST(request: Request) {
     } catch (e) {
       if (session?.id) {
         await stripe.checkout.sessions.expire(session.id).catch(() => {});
+        await releaseStockReservation(reservationId, session.id);
       }
-      await releaseStockReservation(reservationId);
+      await releaseStockReservation(reservationId, null);
       if (reservationItems.length > 0) {
         revalidatePublicStockCache();
       }

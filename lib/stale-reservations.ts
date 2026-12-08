@@ -4,7 +4,8 @@ import { getStripe } from "@/lib/stripe";
 import { revalidatePublicStockCache } from "@/lib/stock";
 import { sendDiscordErrorNotification } from "@/lib/discord";
 import {
-  confirmStaleCheckoutReservation,
+  confirmSessionStockReservation,
+  getSettledOrderSessionIds,
   listStaleCheckoutReservations,
   releaseStaleCheckoutReservation,
   touchStaleCheckoutReservation,
@@ -18,6 +19,13 @@ const THROTTLE_MS = 10 * 60 * 1000;
 // Marge autour de la réservation pour retrouver sa session Stripe par date
 const SESSION_SEARCH_MARGIN_S = 15 * 60;
 const SESSION_SEARCH_MAX = 300;
+// Payée sans commande : une alerte, puis un rappel par jour au plus.
+const PAID_SNOOZE_MINUTES = 24 * 60;
+// Par passage : quelques groupes et ~3 s au plus (le checkout attend ce
+// passage) ; le reste est traité au passage suivant.
+const DEFAULT_MAX_GROUPS = 5;
+const DEFAULT_BUDGET_MS = 3000;
+const MIN_STRIPE_TIMEOUT_MS = 1000;
 
 let lastRunAt = 0;
 let running: Promise<number> | null = null;
@@ -42,9 +50,14 @@ function sessionVerdict(session: Stripe.Checkout.Session): Verdict {
 async function verdictForSessionId(
   stripe: Stripe,
   sessionId: string,
+  timeout: number,
 ): Promise<Verdict> {
   try {
-    const session = await stripe.checkout.sessions.retrieve(sessionId);
+    const session = await stripe.checkout.sessions.retrieve(
+      sessionId,
+      {},
+      { timeout },
+    );
     return sessionVerdict(session);
   } catch (error) {
     // Session inconnue de Stripe : elle ne pourra jamais être payée
@@ -54,29 +67,42 @@ async function verdictForSessionId(
 }
 
 // Sans id de session (crash entre réservation et création), on cherche les
-// sessions créées autour de la réservation avec le même reservation_id.
+// sessions créées autour de la réservation (created_at, fixe) avec le même
+// reservation_id. Le panier garde le même id : une session qui a déjà sa
+// commande en base (et sa réservation traitée) appartient à un achat
+// précédent et ne compte pas.
 async function verdictWithoutSessionId(
   stripe: Stripe,
   group: StaleCheckoutReservation,
+  deadline: number,
 ): Promise<Verdict> {
   try {
     const gte =
       Math.floor(group.oldestAt.getTime() / 1000) - SESSION_SEARCH_MARGIN_S;
     const lte =
       Math.floor(group.newestAt.getTime() / 1000) + SESSION_SEARCH_MARGIN_S;
+    const timeout = Math.max(MIN_STRIPE_TIMEOUT_MS, deadline - Date.now());
     let seen = 0;
-    for await (const session of stripe.checkout.sessions.list({
-      created: { gte, lte },
-      limit: 100,
-    })) {
+    let open = false;
+    const paidIds: string[] = [];
+    for await (const session of stripe.checkout.sessions.list(
+      { created: { gte, lte }, limit: 100 },
+      { timeout },
+    )) {
       seen += 1;
       if (session.metadata?.reservation_id === group.reservationId) {
         const verdict = sessionVerdict(session);
-        if (verdict !== "release") return verdict;
+        if (verdict === "paid") paidIds.push(session.id);
+        else if (verdict === "keep") open = true;
       }
-      if (seen >= SESSION_SEARCH_MAX) return "keep";
+      // Recherche trop longue : on garde, réexaminé plus tard
+      if (seen >= SESSION_SEARCH_MAX || Date.now() > deadline) return "keep";
     }
-    return "release";
+    if (paidIds.length > 0) {
+      const settled = await getSettledOrderSessionIds(paidIds);
+      if (paidIds.some((id) => !settled.has(id))) return "paid";
+    }
+    return open ? "keep" : "release";
   } catch {
     return "keep";
   }
@@ -85,39 +111,60 @@ async function verdictWithoutSessionId(
 /**
  * Libère les réservations de paiement abandonnées (> 2 h, sans commande,
  * session Stripe non payée). Retourne le nombre de lignes libérées.
+ * Limité à maxGroups groupes et ~budgetMs par passage.
  */
-export async function releaseStaleCheckoutReservations(): Promise<number> {
-  const groups = await listStaleCheckoutReservations(STALE_AFTER_MINUTES);
+export async function releaseStaleCheckoutReservations({
+  maxGroups = DEFAULT_MAX_GROUPS,
+  budgetMs = DEFAULT_BUDGET_MS,
+}: { maxGroups?: number; budgetMs?: number } = {}): Promise<number> {
+  const deadline = Date.now() + budgetMs;
+  const groups = await listStaleCheckoutReservations(
+    STALE_AFTER_MINUTES,
+    maxGroups,
+  );
   if (groups.length === 0) return 0;
 
   const stripe = getStripe();
   let released = 0;
 
   for (const group of groups) {
+    // Budget épuisé : la suite au prochain passage
+    if (Date.now() > deadline) break;
     try {
       if (group.hasOrder && group.stripeSessionId) {
-        // Payé : le webhook a raté la confirmation, on répare
-        await confirmStaleCheckoutReservation(
-          group.reservationId,
-          group.stripeSessionId,
-        );
+        if (group.orderStatus === "refunded") {
+          // Commande remboursée sans que la réservation ait été rendue :
+          // on remet le stock au lieu de confirmer une vente annulée.
+          released += await releaseStaleCheckoutReservation(
+            group.reservationId,
+            group.stripeSessionId,
+            STALE_AFTER_MINUTES,
+          );
+        } else {
+          // Payé : le webhook a raté la confirmation, on répare
+          await confirmSessionStockReservation(group.stripeSessionId);
+        }
         continue;
       }
 
       const sessionId = group.stripeSessionId;
       const verdict =
         sessionId && sessionId.startsWith("cs_")
-          ? await verdictForSessionId(stripe, sessionId)
-          : await verdictWithoutSessionId(stripe, group);
+          ? await verdictForSessionId(
+              stripe,
+              sessionId,
+              Math.max(MIN_STRIPE_TIMEOUT_MS, deadline - Date.now()),
+            )
+          : await verdictWithoutSessionId(stripe, group, deadline);
 
       if (verdict !== "release") {
         if (verdict === "paid") {
-          // Une seule alerte : le groupe est ensuite mis de côté (updated_at)
+          // Mis de côté 24 h ensuite : une alerte par jour au plus
           await sendDiscordErrorNotification({
             title: "Paiement Stripe sans commande",
             message: `Réservation ${group.reservationId} (session ${
               group.stripeSessionId ?? "inconnue"
-            }) : session Stripe payée mais aucune commande en base. Stock toujours réservé, à vérifier.`,
+            }) : session Stripe payée mais aucune commande en base (ou commande dont la réservation n'a pas été confirmée). Stock toujours réservé, à vérifier (renvoyer l'événement depuis Stripe crée la commande). Rappel dans 24 h si rien ne change.`,
             route: "lib/stale-reservations",
           }).catch(() => {});
         }
@@ -125,6 +172,7 @@ export async function releaseStaleCheckoutReservations(): Promise<number> {
         await touchStaleCheckoutReservation(
           group.reservationId,
           group.stripeSessionId,
+          verdict === "paid" ? PAID_SNOOZE_MINUTES : 0,
         );
         continue;
       }
