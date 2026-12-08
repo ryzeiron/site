@@ -1,5 +1,12 @@
 import "server-only";
-import { getBloc, getSerie, listVariants, type Card, type Condition } from "./catalog";
+import {
+  getBloc,
+  getSerie,
+  listVariants,
+  type Card,
+  type CardVariant,
+  type Condition,
+} from "./catalog";
 import { getAllCards } from "./custom-cards";
 import { applyStockOverrides } from "./stock";
 import { getDb } from "./db/client";
@@ -137,7 +144,7 @@ function matchesScope(card: Card, scope: string) {
 
 // Les cartes en stock sont celles qui ont du stock dans le catalogue statique
 // ou une ligne de stock > 0 en base : inutile de charger les ~18 000 cartes.
-async function getInStockCandidates(scope: string) {
+export async function getInStockCandidates(scope: string) {
   const allCards = (await getAllCards()).filter((card) => matchesScope(card, scope));
   const stockedIds = new Set(
     (
@@ -157,6 +164,19 @@ async function getInStockCandidates(scope: string) {
   );
 
   return applyStockOverrides(candidates);
+}
+
+// Titre Whatnot d'une carte / variante (reutilise par l'import des ventes).
+export function whatnotTitle(card: Card, variant: CardVariant) {
+  const serie = getSerie(card.serieId);
+  // "Commune" n'apporte rien dans le titre ; Reverse, Holo, etc. restent.
+  const rarityInTitle = variant.rarity === "Commune" ? "" : variant.rarity;
+  return truncate(
+    `${card.name} ${card.number} ${rarityInTitle} - ${serie?.name ?? ""} ${card.language}`
+      .replace(/\s+/g, " ")
+      .trim(),
+    TITLE_MAX,
+  );
 }
 
 export async function buildWhatnotCsv(options: WhatnotExportOptions) {
@@ -188,14 +208,7 @@ export function buildWhatnotCsvFromCards(cards: Card[], options: WhatnotExportOp
       const adjusted = variant.price * (1 + options.priceAdjustPercent / 100);
       const price = Math.max(1, Math.ceil(adjusted - 0.001));
 
-      // "Commune" n'apporte rien dans le titre ; Reverse, Holo, etc. restent.
-      const rarityInTitle = variant.rarity === "Commune" ? "" : variant.rarity;
-      const title = truncate(
-        `${card.name} ${card.number} ${rarityInTitle} - ${serie?.name ?? ""} ${card.language}`
-          .replace(/\s+/g, " ")
-          .trim(),
-        TITLE_MAX,
-      );
+      const title = whatnotTitle(card, variant);
       const description = truncate(
         [
           `Carte Pokémon ${card.name} ${card.number}`,
