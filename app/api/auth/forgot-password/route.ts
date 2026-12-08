@@ -8,6 +8,10 @@ import { sendDiscordErrorNotification } from "@/lib/discord";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// Alerte Discord limitee a une toutes les 10 minutes (par instance).
+const ALERT_INTERVAL_MS = 10 * 60 * 1000;
+let lastAlertAt = 0;
+
 export async function POST(request: Request) {
   let body: { email?: string };
   try {
@@ -58,10 +62,12 @@ export async function POST(request: Request) {
   });
 
   // Le client recoit "OK" quoi qu'il arrive : on previent l'admin a la place.
-  if (!sent.ok) {
+  if (!sent.ok && Date.now() - lastAlertAt >= ALERT_INTERVAL_MS) {
+    lastAlertAt = Date.now();
     await sendDiscordErrorNotification({
       title: "Email de reinitialisation non envoye",
-      message: `${sent.error ?? "Erreur inconnue"} (${user.email})`,
+      // Jamais l'email du client, meme s'il apparait dans l'erreur du fournisseur.
+      message: (sent.error ?? "Erreur inconnue").split(user.email).join("[email]"),
       route: "/api/auth/forgot-password",
     }).catch(() => false);
   }

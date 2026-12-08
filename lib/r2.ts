@@ -119,6 +119,12 @@ function requirePrivateBucket(): string {
   return bucket;
 }
 
+// Vrai si les sauvegardes vont dans un bucket dedie (et non celui des photos,
+// potentiellement public).
+export function hasDedicatedBackupBucket(): boolean {
+  return Boolean(readEnv("R2_BACKUP_BUCKET"));
+}
+
 export function isR2PrivateConfigured(): boolean {
   return Boolean(
     readEnv("R2_ACCOUNT_ID") &&

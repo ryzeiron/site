@@ -8,6 +8,7 @@ import * as schema from "@/lib/db/schema";
 import { sendDiscordErrorNotification, sendDiscordNotification } from "@/lib/discord";
 import {
   deletePrivateFromR2,
+  hasDedicatedBackupBucket,
   isR2PrivateConfigured,
   listPrivateR2Objects,
   uploadPrivateToR2,
@@ -22,6 +23,9 @@ const BACKUPS_TO_KEEP = 8;
 
 // Tables de presence/visites : volumineuses et sans valeur pour une restauration.
 const SKIPPED_TABLES = new Set(["active_visitors", "visitor_hourly_stats"]);
+// Sans bucket dedie, la sauvegarde part dans le bucket photos (peut-etre public) :
+// on exclut aussi les jetons de reinitialisation et on vide les hash de mots de passe.
+const SENSITIVE_TABLES = ["password_resets"];
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error ?? "Erreur inconnue");
@@ -33,11 +37,17 @@ function formatSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} Mo`;
 }
 
-function backupTables() {
+function backupTables(skipped: Set<string>) {
   return (Object.values(schema) as unknown[])
     .filter((value): value is PgTable => is(value, PgTable))
     .map((table) => ({ name: getTableName(table), table }))
-    .filter(({ name }) => !SKIPPED_TABLES.has(name));
+    .filter(({ name }) => !skipped.has(name));
+}
+
+// Cle courte pour Discord : date + debut du suffixe, jamais la cle complete.
+function maskKey(key: string) {
+  const match = /(\d{4}-\d{2}-\d{2})-([0-9a-f]+)/.exec(key);
+  return match ? `${match[1]}-${match[2].slice(0, 8)}…` : "…";
 }
 
 /**
@@ -61,15 +71,27 @@ export async function GET(request: Request) {
       throw new Error("Configuration R2 incomplete (identifiants ou bucket).");
     }
 
+    const dedicatedBucket = hasDedicatedBackupBucket();
+    const skippedTables = new Set(SKIPPED_TABLES);
+    if (!dedicatedBucket) {
+      for (const name of SENSITIVE_TABLES) skippedTables.add(name);
+    }
+
     const db = getDb();
     const data: Record<string, unknown[]> = {};
     const counts: Record<string, number> = {};
     const tableErrors: Record<string, string> = {};
 
     // Une table absente (migration pas encore lancee) n'empeche pas le reste.
-    for (const { name, table } of backupTables()) {
+    for (const { name, table } of backupTables(skippedTables)) {
       try {
-        const rows = await db.select().from(table);
+        let rows: unknown[] = await db.select().from(table);
+        if (!dedicatedBucket && name === "users") {
+          rows = (rows as Record<string, unknown>[]).map((row) => ({
+            ...row,
+            passwordHash: "",
+          }));
+        }
         data[name] = rows;
         counts[name] = rows.length;
       } catch (error) {
@@ -89,7 +111,8 @@ export async function GET(request: Request) {
       Buffer.from(
         JSON.stringify({
           createdAt: now.toISOString(),
-          skippedTables: [...SKIPPED_TABLES],
+          skippedTables: [...skippedTables],
+          passwordHashesBlanked: !dedicatedBucket,
           tableErrors,
           counts,
           tables: data,
@@ -125,7 +148,7 @@ export async function GET(request: Request) {
     const errorsText = Object.entries(tableErrors)
       .map(([name, message]) => `${name} : ${message}`)
       .join("\n");
-    const hasProblem = Boolean(errorsText || rotationError);
+    const hasProblem = Boolean(errorsText || rotationError || !dedicatedBucket);
 
     await sendDiscordNotification("backups", {
       title: hasProblem
@@ -136,7 +159,17 @@ export async function GET(request: Request) {
         { name: "Taille", value: formatSize(body.length), inline: true },
         { name: "Lignes", value: String(totalRows), inline: true },
         { name: "Anciennes supprimees", value: String(deleted), inline: true },
-        { name: "Fichier", value: `\`${key}\``, inline: false },
+        { name: "Fichier", value: `\`${maskKey(key)}\``, inline: false },
+        ...(dedicatedBucket
+          ? []
+          : [
+              {
+                name: "Bucket",
+                value:
+                  "⚠️ bucket photos (public) — configure R2_BACKUP_BUCKET",
+                inline: false,
+              },
+            ]),
         { name: "Lignes par table", value: countsText, inline: false },
         ...(errorsText
           ? [{ name: "Tables non lues", value: errorsText, inline: false }]
