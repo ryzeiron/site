@@ -29,17 +29,39 @@ export function getClientIp(request: Request): string {
   return "inconnue";
 }
 
-export type RateLimitStatus = {
-  // false si la table n'existe pas encore (on ne bloque jamais dans ce cas)
-  available: boolean;
+// Les tentatives sont enregistrees AVANT d'etre verifiees, puis comptees
+// (celle qui vient d'etre enregistree incluse) : des requetes envoyees en
+// parallele se voient toutes et ne peuvent pas contourner la limite.
+
+// Enregistre une tentative et renvoie son id. Leve une erreur si la base
+// est indisponible ou si la table n'existe pas encore (isMissingTableError).
+export async function insertAttempt(
+  scope: RateLimitScope,
+  ip: string,
+  success: boolean,
+): Promise<string> {
+  const id = randomUUID();
+  await getDb().insert(adminLoginAttempts).values({ id, scope, ip, success });
+  return id;
+}
+
+export type AttemptCheck = {
+  // Nombre de tentatives dans la fenetre, la tentative courante incluse
+  // (plafonne a limit + 1)
   count: number;
+  // true si count > limit : la tentative courante est refusee (et supprimee)
   blocked: boolean;
+  // Delai avant qu'une nouvelle tentative soit acceptee (0 si pas concerne)
   retryAfterSeconds: number;
 };
 
-export async function getRateLimitStatus({
+// Compte les tentatives recentes de cette IP, y compris `attemptId` qui
+// vient d'etre enregistree. Si la limite est depassee, la tentative courante
+// est supprimee (best-effort) pour ne pas prolonger le blocage indefiniment.
+export async function checkRecordedAttempt({
   scope,
   ip,
+  attemptId,
   limit,
   windowMs,
   failuresOnly = false,
@@ -47,12 +69,13 @@ export async function getRateLimitStatus({
 }: {
   scope: RateLimitScope;
   ip: string;
+  attemptId: string;
   limit: number;
   windowMs: number;
   failuresOnly?: boolean;
   // Ne compte que les tentatives apres la derniere reussite de cette IP
   resetOnSuccess?: boolean;
-}): Promise<RateLimitStatus> {
+}): Promise<AttemptCheck> {
   const now = Date.now();
   const conditions = [
     eq(adminLoginAttempts.scope, scope),
@@ -69,44 +92,45 @@ export async function getRateLimitStatus({
     );
   }
 
-  try {
-    const rows = await getDb()
-      .select({ createdAt: adminLoginAttempts.createdAt })
-      .from(adminLoginAttempts)
-      .where(and(...conditions))
-      .orderBy(desc(adminLoginAttempts.createdAt))
-      .limit(limit);
+  const rows = await getDb()
+    .select({ id: adminLoginAttempts.id, createdAt: adminLoginAttempts.createdAt })
+    .from(adminLoginAttempts)
+    .where(and(...conditions))
+    .orderBy(desc(adminLoginAttempts.createdAt))
+    .limit(limit + 1);
 
-    if (rows.length < limit) {
-      return { available: true, count: rows.length, blocked: false, retryAfterSeconds: 0 };
-    }
-    // Fenetre glissante : debloque quand la plus ancienne des `limit` dernieres expire
-    const oldest = new Date(rows[limit - 1].createdAt).getTime();
-    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
-    return { available: true, count: rows.length, blocked: true, retryAfterSeconds };
-  } catch (error) {
-    if (isMissingTableError(error)) {
-      return { available: false, count: 0, blocked: false, retryAfterSeconds: 0 };
-    }
-    throw error;
+  const count = rows.length;
+  const blocked = count > limit;
+  if (blocked) await deleteAttempt(attemptId);
+
+  // Fenetre glissante : une nouvelle tentative sera acceptee quand la plus
+  // ancienne des `limit` dernieres tentatives conservees expirera.
+  const kept = blocked ? rows.filter((row) => row.id !== attemptId) : rows;
+  let retryAfterSeconds = 0;
+  if (kept.length >= limit) {
+    const oldest = new Date(kept[limit - 1].createdAt).getTime();
+    retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+  } else if (blocked) {
+    retryAfterSeconds = Math.ceil(windowMs / 1000);
+  }
+  return { count, blocked, retryAfterSeconds };
+}
+
+// Supprime une tentative (best-effort)
+export async function deleteAttempt(id: string) {
+  try {
+    await getDb().delete(adminLoginAttempts).where(eq(adminLoginAttempts.id, id));
+  } catch {
+    // ignore
   }
 }
 
-// Enregistre une tentative. Renvoie false si la table n'existe pas encore.
-export async function recordAttempt(
-  scope: RateLimitScope,
-  ip: string,
-  success: boolean,
-): Promise<boolean> {
-  try {
-    await getDb()
-      .insert(adminLoginAttempts)
-      .values({ id: randomUUID(), scope, ip, success });
-    return true;
-  } catch (error) {
-    if (isMissingTableError(error)) return false;
-    throw error;
-  }
+// Marque une tentative deja enregistree comme reussie
+export async function markAttemptSucceeded(id: string) {
+  await getDb()
+    .update(adminLoginAttempts)
+    .set({ success: true })
+    .where(eq(adminLoginAttempts.id, id));
 }
 
 // true si cette IP a deja reussi au moins une fois (null si table absente)
@@ -172,7 +196,7 @@ export function tooManyAttemptsResponse(retryAfterSeconds: number) {
 }
 
 // Limite simple pour les formulaires publics : compte chaque envoi.
-// Renvoie une reponse 429 si bloque, sinon null (et enregistre l'envoi).
+// Renvoie une reponse 429 si bloque (envoi non compte), sinon null (envoi compte).
 // En cas de souci base de donnees, on laisse passer (jamais de blocage a tort).
 export async function limitPublicForm(
   request: Request,
@@ -181,9 +205,10 @@ export async function limitPublicForm(
 ): Promise<NextResponse | null> {
   try {
     const ip = getClientIp(request);
-    const status = await getRateLimitStatus({ scope, ip, limit, windowMs });
-    if (status.blocked) return tooManyAttemptsResponse(status.retryAfterSeconds);
-    if (status.available) await recordAttempt(scope, ip, true);
+    // Enregistre d'abord, compte ensuite (resiste aux requetes paralleles)
+    const attemptId = await insertAttempt(scope, ip, true);
+    const check = await checkRecordedAttempt({ scope, ip, attemptId, limit, windowMs });
+    if (check.blocked) return tooManyAttemptsResponse(check.retryAfterSeconds);
     return null;
   } catch {
     return null;

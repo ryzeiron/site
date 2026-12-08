@@ -2,34 +2,23 @@ import { NextResponse } from "next/server";
 import { checkPassword, setAdminCookie } from "@/lib/admin/auth";
 import { discordAdminUrl, sendDiscordNotification } from "@/lib/discord";
 import {
+  checkRecordedAttempt,
   cleanupOldAttempts,
   getClientIp,
-  getRateLimitStatus,
   hasSucceededBefore,
-  recordAttempt,
+  insertAttempt,
+  markAttemptSucceeded,
   retryMinutes,
   tooManyAttemptsResponse,
-  type RateLimitStatus,
+  type AttemptCheck,
 } from "@/lib/rate-limit";
 
 const MAX_FAILURES = 5;
 const WINDOW_MS = 15 * 60 * 1000;
 
-async function getStatus(ip: string): Promise<RateLimitStatus> {
-  try {
-    return await getRateLimitStatus({
-      scope: "admin_login",
-      ip,
-      limit: MAX_FAILURES,
-      windowMs: WINDOW_MS,
-      failuresOnly: true,
-      resetOnSuccess: true,
-    });
-  } catch {
-    // Base en panne : on ne bloque pas le proprietaire
-    return { available: false, count: 0, blocked: false, retryAfterSeconds: 0 };
-  }
-}
+// Alerte "limitation inactive" : au plus une toutes les 10 min par instance
+const INACTIVE_ALERT_INTERVAL_MS = 10 * 60 * 1000;
+let lastInactiveAlertAt = 0;
 
 // Alerte Discord best-effort (n'echoue jamais la requete)
 async function alert(
@@ -60,11 +49,6 @@ async function alert(
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
-  const status = await getStatus(ip);
-
-  if (status.blocked) {
-    return tooManyAttemptsResponse(status.retryAfterSeconds);
-  }
 
   let password = "";
   try {
@@ -74,39 +58,56 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Requête invalide." }, { status: 400 });
   }
 
-  if (!checkPassword(password)) {
-    let recorded = false;
-    try {
-      recorded = await recordAttempt("admin_login", ip, false);
-    } catch {
-      recorded = false;
-    }
+  // La tentative est enregistree comme echec AVANT de verifier le mot de
+  // passe, puis comptee (elle incluse) : des requetes paralleles ne peuvent
+  // pas depasser la limite. En cas de reussite, la ligne passe a success=true.
+  let attemptId: string | null = null;
+  let check: AttemptCheck | null = null;
+  try {
+    attemptId = await insertAttempt("admin_login", ip, false);
+    check = await checkRecordedAttempt({
+      scope: "admin_login",
+      ip,
+      attemptId,
+      limit: MAX_FAILURES,
+      windowMs: WINDOW_MS,
+      failuresOnly: true,
+      resetOnSuccess: true,
+    });
+  } catch {
+    // Table absente ou base en panne : on ne bloque pas le proprietaire
+    check = null;
+  }
 
-    if (!recorded) {
-      // Table absente ou base en panne : pas de blocage, mais on previent
-      await alert("errors", "Échec de connexion admin", request, ip, [
-        {
-          name: "Attention",
-          value:
-            "Limitation inactive : exécute drizzle/0021_admin_login_attempts.sql dans Neon.",
-        },
-      ]);
-    } else {
-      const failures = status.count + 1;
-      if (failures >= MAX_FAILURES) {
-        const after = await getStatus(ip);
-        const seconds = after.blocked ? after.retryAfterSeconds : WINDOW_MS / 1000;
-        await alert("errors", "IP bloquée sur la connexion admin", request, ip, [
-          { name: "Échecs", value: `${failures} en 15 min`, inline: true },
-          { name: "Blocage", value: `${retryMinutes(seconds)} min`, inline: true },
-        ]);
-        return tooManyAttemptsResponse(seconds);
-      }
-      if (failures === 1) {
+  if (check?.blocked) {
+    return tooManyAttemptsResponse(check.retryAfterSeconds);
+  }
+
+  if (!checkPassword(password)) {
+    if (!check) {
+      // Pas de limitation possible : on previent (sans spammer Discord)
+      const now = Date.now();
+      if (now - lastInactiveAlertAt >= INACTIVE_ALERT_INTERVAL_MS) {
+        lastInactiveAlertAt = now;
         await alert("errors", "Échec de connexion admin", request, ip, [
-          { name: "Échecs", value: "1re tentative ratée", inline: true },
+          {
+            name: "Attention",
+            value:
+              "Limitation inactive (table absente ou base indisponible) : vérifie que drizzle/0021_admin_login_attempts.sql a été exécuté dans Neon.",
+          },
         ]);
       }
+    } else if (check.count === MAX_FAILURES) {
+      const seconds = check.retryAfterSeconds || WINDOW_MS / 1000;
+      await alert("errors", "IP bloquée sur la connexion admin", request, ip, [
+        { name: "Échecs", value: `${MAX_FAILURES} en 15 min`, inline: true },
+        { name: "Blocage", value: `${retryMinutes(seconds)} min`, inline: true },
+      ]);
+      return tooManyAttemptsResponse(seconds);
+    } else if (check.count === 1) {
+      await alert("errors", "Échec de connexion admin", request, ip, [
+        { name: "Échecs", value: "1re tentative ratée", inline: true },
+      ]);
     }
 
     return NextResponse.json(
@@ -125,10 +126,15 @@ export async function POST(request: Request) {
   }
 
   // Suivi des connexions (best-effort) : alerte si IP jamais vue
-  if (status.available) {
+  if (attemptId) {
+    let known: boolean | null = null;
     try {
-      const known = await hasSucceededBefore("admin_login", ip);
-      await recordAttempt("admin_login", ip, true);
+      known = await hasSucceededBefore("admin_login", ip);
+    } catch {
+      known = null;
+    }
+    try {
+      await markAttemptSucceeded(attemptId);
       await cleanupOldAttempts();
       if (known === false) {
         await alert("accounts", "Connexion admin depuis une nouvelle IP", request, ip);
