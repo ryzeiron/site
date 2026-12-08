@@ -4,6 +4,7 @@ import { getDb } from "@/lib/db/client";
 import { tickets } from "@/lib/db/schema";
 import { sendToAdmin, ticketAdminEmail } from "@/lib/mail";
 import { limitPublicForm } from "@/lib/rate-limit";
+import { isLikelyBotRequest } from "@/lib/public-live-data";
 
 type Body = {
   subject?: string;
@@ -54,6 +55,11 @@ export async function POST(request: Request) {
   }
 
   // 5 messages par heure et par IP
+  // Robot qui poste directement : reponse neutre, rien en base.
+  if (isLikelyBotRequest(request)) {
+    return NextResponse.json({ ok: true });
+  }
+
   const limited = await limitPublicForm(request, "ticket");
   if (limited) return limited;
 

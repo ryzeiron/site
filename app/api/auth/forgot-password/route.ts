@@ -5,6 +5,7 @@ import { getDb } from "@/lib/db/client";
 import { users, passwordResets } from "@/lib/db/schema";
 import { sendMail, passwordResetEmail } from "@/lib/mail";
 import { limitPublicForm } from "@/lib/rate-limit";
+import { isLikelyBotRequest } from "@/lib/public-live-data";
 import { sendDiscordErrorNotification } from "@/lib/discord";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -27,6 +28,11 @@ export async function POST(request: Request) {
   }
 
   // 5 demandes par heure et par IP
+  // Robot : meme reponse neutre qu'un vrai envoi, sans toucher la base.
+  if (isLikelyBotRequest(request) || email.length > 254) {
+    return NextResponse.json({ ok: true });
+  }
+
   const limited = await limitPublicForm(request, "forgot_password");
   if (limited) return limited;
 

@@ -115,8 +115,11 @@ export default async function SearchPage({
   const terms = normalizeSearch(query).split(/\s+/).filter(Boolean);
   const useLiveData = await shouldUseLivePublicData();
 
+  // Robots : recherche sur le catalogue seul (pas de lecture des renommages).
   const nameOverrides =
-    terms.length > 0 ? await getCardNameOverrides() : new Map<string, string>();
+    terms.length > 0 && useLiveData
+      ? await getCardNameOverrides()
+      : new Map<string, string>();
   const rawCardResults =
     terms.length > 0
       ? (await getAllCards({ cache: true }))

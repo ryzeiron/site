@@ -1,4 +1,5 @@
 import "server-only";
+import { isLikelyBotRequest } from "@/lib/public-live-data";
 
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
@@ -19,10 +20,14 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         email: { label: "Email", type: "email" },
         password: { label: "Mot de passe", type: "password" },
       },
-      async authorize(credentials) {
+      async authorize(credentials, request) {
         const email = String(credentials?.email ?? "").trim().toLowerCase();
         const password = String(credentials?.password ?? "");
         if (!email || !password) return null;
+        // Robots qui essaient des identifiants : refus sans toucher la base.
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return null;
+        if (password.length > 1024) return null;
+        if (request && isLikelyBotRequest(request)) return null;
 
         const db = getDb();
         const rows = await db

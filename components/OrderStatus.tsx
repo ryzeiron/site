@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { isStripeSessionId } from "@/lib/stripe-session-id";
 import type Stripe from "stripe";
 import { eq } from "drizzle-orm";
 import { getStripe } from "@/lib/stripe";
@@ -72,10 +73,26 @@ async function getOrder(sessionId: string): Promise<OrderLookup> {
   let lineItems: Stripe.LineItem[] = [];
   let order: OrderRow | null = null;
 
+  // Adresse inventee (robot, scanner) : ni Stripe ni base.
+  if (!isStripeSessionId(sessionId)) {
+    return { session, lineItems, order };
+  }
+
+  // Session inconnue de Stripe : inutile de reveiller la base. Si Stripe est
+  // juste indisponible, on lit quand meme la commande en base.
+  let unknownSession = false;
+
   try {
     const stripe = getStripe();
 
-    session = await stripe.checkout.sessions.retrieve(sessionId);
+    try {
+      session = await stripe.checkout.sessions.retrieve(sessionId);
+    } catch (error) {
+      if ((error as { code?: string } | null)?.code === "resource_missing") {
+        unknownSession = true;
+      }
+      throw error;
+    }
 
     const items = await stripe.checkout.sessions.listLineItems(sessionId, {
       limit: 100,
@@ -84,6 +101,10 @@ async function getOrder(sessionId: string): Promise<OrderLookup> {
     lineItems = items.data;
   } catch {
     session = null;
+  }
+
+  if (unknownSession) {
+    return { session, lineItems, order };
   }
 
   try {

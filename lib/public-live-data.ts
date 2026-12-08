@@ -10,6 +10,15 @@ export function isBotUserAgent(userAgent: string | null | undefined) {
   return !value || BOT_USER_AGENT_PATTERN.test(value);
 }
 
+// Requete d'API (formulaire, connexion) qui ne vient visiblement pas d'un
+// navigateur : robot connu, ou pas de langue (tout navigateur l'envoie).
+export function isLikelyBotRequest(request: Request) {
+  return (
+    isBotUserAgent(request.headers.get("user-agent")) ||
+    !request.headers.get("accept-language")
+  );
+}
+
 export async function shouldUseLivePublicData() {
   const requestHeaders = await headers();
   const userAgent = requestHeaders.get("user-agent")?.trim() ?? "";

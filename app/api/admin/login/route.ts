@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isLikelyBotRequest } from "@/lib/public-live-data";
 import { checkPassword, setAdminCookie } from "@/lib/admin/auth";
 import { discordAdminUrl, sendDiscordNotification } from "@/lib/discord";
 import {
@@ -56,6 +57,16 @@ export async function POST(request: Request) {
     password = typeof body.password === "string" ? body.password : "";
   } catch {
     return NextResponse.json({ error: "Requête invalide." }, { status: 400 });
+  }
+
+  // Refus sans toucher la base : mot de passe vide ou absurde, ou requete
+  // qui ne vient pas d'un navigateur (scanners). Le formulaire admin, lui,
+  // passe toujours.
+  if (!password || password.length > 200) {
+    return NextResponse.json({ error: "Mot de passe incorrect." }, { status: 401 });
+  }
+  if (isLikelyBotRequest(request)) {
+    return NextResponse.json({ error: "Requête refusée." }, { status: 403 });
   }
 
   // La tentative est enregistree comme echec AVANT de verifier le mot de

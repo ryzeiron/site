@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import SuccessClearCart from "@/components/SuccessClearCart";
+import { isStripeSessionId } from "@/lib/stripe-session-id";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,7 @@ export default async function SuccessPage({
 }) {
   const { session_id: sessionId } = await searchParams;
 
-  if (sessionId) {
+  if (isStripeSessionId(sessionId)) {
     redirect(`/suivi-commande/${sessionId}`);
   }
 

@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
+import { isLikelyBotRequest } from "@/lib/public-live-data";
 import { userDeliveryProfiles, users } from "@/lib/db/schema";
 import {
   hasDeliveryProfileData,
@@ -37,6 +38,11 @@ export async function POST(request: Request) {
       { error: "Le mot de passe doit faire au moins 8 caracteres." },
       { status: 400 },
     );
+  }
+
+  // Robot (pas un navigateur) ou valeurs absurdes : refus sans toucher la base.
+  if (isLikelyBotRequest(request) || email.length > 254 || password.length > 200) {
+    return NextResponse.json({ error: "Requête invalide." }, { status: 400 });
   }
 
   const db = getDb();

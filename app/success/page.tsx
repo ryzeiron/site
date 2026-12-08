@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { isStripeSessionId } from "@/lib/stripe-session-id";
 
 type Search = { session_id?: string };
 
@@ -9,5 +10,5 @@ export default async function SuccessAliasPage({
 }) {
   const { session_id: sessionId } = await searchParams;
 
-  redirect(sessionId ? `/suivi-commande/${sessionId}` : "/succes");
+  redirect(isStripeSessionId(sessionId) ? `/suivi-commande/${sessionId}` : "/succes");
 }
