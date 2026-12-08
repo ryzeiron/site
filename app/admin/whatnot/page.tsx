@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import AdminCatalogTabs from "@/components/AdminCatalogTabs";
+import AdminWhatnotSalesImport from "@/components/AdminWhatnotSalesImport";
 import LogoutButton from "@/components/LogoutButton";
 import { isAdmin } from "@/lib/admin/auth";
 import { BLOCS, SERIES } from "@/lib/catalog";
@@ -165,10 +166,29 @@ export default async function AdminWhatnotPage() {
       </form>
 
       <div className="mt-6 rounded-2xl border border-amber-400/25 bg-amber-500/10 p-4 text-sm text-amber-100">
-        Le stock n'est pas synchronisé : une carte vendue sur Whatnot reste en vente
-        sur le site. Pense à baisser le stock dans l'admin après le live, ou utilise
+        Le stock n'est pas synchronisé en direct : une carte vendue sur Whatnot reste
+        en vente sur le site jusqu'à l'import des ventes ci-dessous. Utilise aussi
         « Quantité max par carte » pour ne mettre qu'une partie du stock sur Whatnot.
       </div>
+
+      <section className="mt-6 space-y-4 rounded-2xl border border-white/10 bg-zinc-950/70 p-5">
+        <div>
+          <h2 className="text-lg font-bold text-white">Retirer du stock les ventes d'un live</h2>
+          <p className="mt-1 text-sm text-gray-400">
+            Après le live, télécharge le fichier des ventes dans Whatnot :{" "}
+            <strong className="text-gray-200">Seller Hub &gt; Commandes/Ventes &gt; Exporter</strong>.
+            Le fichier doit contenir la colonne <strong className="text-gray-200">SKU</strong>, que
+            l'export ci-dessus remplit pour chaque carte (sinon la carte est cherchée par son titre
+            exact). Format accepté : CSV uniquement (virgule ou point-virgule).
+          </p>
+          <p className="mt-1 text-xs text-gray-500">
+            1. « Analyser le fichier » montre ce qui va être retiré, sans rien modifier. 2. « Retirer
+            du stock » baisse le stock (jamais sous 0). Les commandes annulées ou remboursées sont
+            ignorées, et une vente déjà importée n'est jamais retirée deux fois.
+          </p>
+        </div>
+        <AdminWhatnotSalesImport />
+      </section>
     </div>
   );
 }

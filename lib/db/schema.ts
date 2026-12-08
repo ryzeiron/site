@@ -348,3 +348,13 @@ export const adminLoginAttempts = pgTable("admin_login_attempts", {
   success: boolean("success").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// Lignes de ventes Whatnot deja retirees du stock (une ligne = commande + SKU).
+export const whatnotSaleImports = pgTable("whatnot_sale_imports", {
+  id: text("id").primaryKey(),
+  lineKey: text("line_key").notNull().unique(),
+  cardId: text("card_id").notNull(),
+  variant: text("variant").notNull(),
+  quantity: integer("quantity").notNull(),
+  importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
+});
