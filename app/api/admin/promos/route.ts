@@ -168,8 +168,11 @@ export async function DELETE(request: Request) {
 
   try {
     const stripe = getStripe();
+    // Stripe ne sait pas effacer un code : on le desactive et on le marque
+    // supprime pour que l'admin ne l'affiche plus.
     const promotionCode = await stripe.promotionCodes.update(promotionCodeId, {
       active: false,
+      metadata: { pokedel_deleted: "1" },
     });
 
     const coupon = promotionCode.promotion.coupon;

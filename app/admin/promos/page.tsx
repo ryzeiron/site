@@ -131,11 +131,21 @@ async function getRecentPromos() {
 
     return {
       ready: true,
-      rows: promotionCodes.data.map(formatPromotionCode),
+      rows: promotionCodes.data.filter((promo) => !isDeletedPromo(promo)).map(formatPromotionCode),
     };
   } catch {
     return { ready: false, rows: [] as PromoRow[] };
   }
+}
+
+// Code supprime depuis l'admin (marque), ou ancien code supprime avant ce
+// marquage : inactif et dont la reduction n'existe plus.
+function isDeletedPromo(promo: Stripe.PromotionCode) {
+  if (promo.metadata?.pokedel_deleted === "1") return true;
+  if (promo.active) return false;
+  const coupon = promo.promotion.coupon as unknown;
+  if (!coupon || typeof coupon === "string") return true;
+  return Boolean((coupon as { deleted?: boolean }).deleted);
 }
 
 function formatPromotionCode(promo: Stripe.PromotionCode): PromoRow {
