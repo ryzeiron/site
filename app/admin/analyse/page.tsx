@@ -312,6 +312,14 @@ export default async function AdminAnalyticsPage() {
 
       <section className="mb-6 grid gap-4 xl:grid-cols-[1.25fr_0.75fr]">
         <Panel title="Visiteurs">
+          {process.env.NEXT_PUBLIC_PRESENCE_TRACKING !== "1" ? (
+            <p className="mb-4 rounded-lg border border-amber-400/25 bg-amber-500/10 p-3 text-xs text-amber-100">
+              Suivi des visiteurs coupé pour que la base Neon puisse se mettre en
+              veille (chaque visite la réveillait). Les chiffres ci-dessous
+              s'arrêtent à la date de coupure. Le nombre de visiteurs reste
+              disponible dans Vercel → ton projet → Analytics.
+            </p>
+          ) : null}
           <div className="mb-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
             <MiniMetric label="En ligne" value={visitorsResult.rows.length} tone="good" />
             <MiniMetric label="Aujourd'hui" value={visitorStats.todayUniqueVisitors} />

@@ -41,11 +41,18 @@ async function sendPresence(visitorId: string, path: string) {
   }).catch(() => {});
 }
 
+// Suivi des visiteurs coupe par defaut : chaque visite ecrivait 3 lignes dans
+// Neon, ce qui reveillait la base (facturee a la minute) a chaque visiteur.
+// Les visites restent comptees gratuitement par Vercel Analytics.
+// Pour le rallumer : variable Vercel NEXT_PUBLIC_PRESENCE_TRACKING=1.
+const PRESENCE_TRACKING_ENABLED = process.env.NEXT_PUBLIC_PRESENCE_TRACKING === "1";
+
 export default function PresenceHeartbeat() {
   const pathname = usePathname();
   const dernierPing = useRef(0);
 
   useEffect(() => {
+    if (!PRESENCE_TRACKING_ENABLED) return;
     if (!pathname || pathname.startsWith("/admin")) return;
     // Robots / navigateurs automatises : pas de statistiques, pas de base.
     if (navigator.webdriver) return;

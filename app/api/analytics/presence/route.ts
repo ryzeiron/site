@@ -21,6 +21,11 @@ const MAX_PATH_LENGTH = 180;
 const CLEANUP_AFTER_MS = 24 * 60 * 60 * 1000;
 
 export async function POST(request: Request) {
+  // Suivi coupe (voir components/PresenceHeartbeat.tsx) : aucune ecriture.
+  if (process.env.NEXT_PUBLIC_PRESENCE_TRACKING !== "1") {
+    return new NextResponse(null, { status: 204 });
+  }
+
   // Les robots (Google, Bing, outils SEO...) ne doivent pas reveiller la base.
   if (isBotUserAgent(request.headers.get("user-agent"))) {
     return new NextResponse(null, { status: 204 });
