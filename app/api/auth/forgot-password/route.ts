@@ -5,8 +5,13 @@ import { getDb } from "@/lib/db/client";
 import { users, passwordResets } from "@/lib/db/schema";
 import { sendMail, passwordResetEmail } from "@/lib/mail";
 import { limitPublicForm } from "@/lib/rate-limit";
+import { sendDiscordErrorNotification } from "@/lib/discord";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Alerte Discord limitee a une toutes les 10 minutes (par instance).
+const ALERT_INTERVAL_MS = 10 * 60 * 1000;
+let lastAlertAt = 0;
 
 export async function POST(request: Request) {
   let body: { email?: string };
@@ -54,12 +59,23 @@ export async function POST(request: Request) {
   const resetUrl = `${origin}/reinitialiser-mot-de-passe?token=${token}`;
 
   const { text, html } = passwordResetEmail({ resetUrl, email: user.email });
-  await sendMail({
+  const sent = await sendMail({
     to: user.email,
     subject: "Réinitialisation de ton mot de passe PokeDel",
     text,
     html,
   });
+
+  // Le client recoit "OK" quoi qu'il arrive : on previent l'admin a la place.
+  if (!sent.ok && Date.now() - lastAlertAt >= ALERT_INTERVAL_MS) {
+    lastAlertAt = Date.now();
+    await sendDiscordErrorNotification({
+      title: "Email de reinitialisation non envoye",
+      // Jamais l'email du client, meme s'il apparait dans l'erreur du fournisseur.
+      message: (sent.error ?? "Erreur inconnue").split(user.email).join("[email]"),
+      route: "/api/auth/forgot-password",
+    }).catch(() => false);
+  }
 
   return NextResponse.json({ ok: true });
 }

@@ -9,6 +9,7 @@ export type DiscordChannel =
   | "stock"
   | "favorites"
   | "reviews"
+  | "backups"
   | "errors";
 
 type DiscordField = {
@@ -31,6 +32,7 @@ const CHANNEL_ENV: Record<DiscordChannel, string> = {
   stock: "DISCORD_STOCK_WEBHOOK_URL",
   favorites: "DISCORD_FAVORITES_WEBHOOK_URL",
   reviews: "DISCORD_REVIEWS_WEBHOOK_URL",
+  backups: "DISCORD_BACKUPS_WEBHOOK_URL",
   errors: "DISCORD_ERRORS_WEBHOOK_URL",
 };
 
@@ -41,6 +43,7 @@ const CHANNEL_COLOR: Record<DiscordChannel, number> = {
   stock: 0xf59e0b,
   favorites: 0xec4899,
   reviews: 0x22c55e,
+  backups: 0x14b8a6,
   errors: 0xef4444,
 };
 
