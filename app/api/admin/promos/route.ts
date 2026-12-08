@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { isAdmin } from "@/lib/admin/auth";
 import { getStripe } from "@/lib/stripe";
+import {
+  isFirstOrderPromoCode,
+  setFirstOrderPromoEnabled,
+} from "@/lib/first-order-promo";
 
 export const runtime = "nodejs";
 
@@ -100,6 +104,48 @@ export async function POST(request: Request) {
     const status = e instanceof PromoInputError ? e.status : 500;
 
     return NextResponse.json({ error: message }, { status });
+  }
+}
+
+// Interrupteur Actif / Inactif d'un code promo (reversible, contrairement a
+// la suppression qui efface aussi le coupon).
+export async function PATCH(request: Request) {
+  if (!(await isAdmin())) {
+    return NextResponse.json({ error: "Non autorise." }, { status: 401 });
+  }
+
+  let body: { id?: unknown; active?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Requete invalide." }, { status: 400 });
+  }
+
+  const promotionCodeId = typeof body.id === "string" ? body.id.trim() : "";
+  if (!promotionCodeId || typeof body.active !== "boolean") {
+    return NextResponse.json({ error: "Requete invalide." }, { status: 400 });
+  }
+
+  try {
+    const stripe = getStripe();
+    const promotionCode = await stripe.promotionCodes.update(promotionCodeId, {
+      active: body.active,
+    });
+
+    // BIENVENUE est aussi controle par le site : on garde les deux alignes.
+    if (isFirstOrderPromoCode(promotionCode.code)) {
+      await setFirstOrderPromoEnabled(body.active);
+    }
+
+    return NextResponse.json({ code: promotionCode.code, active: promotionCode.active });
+  } catch (e) {
+    const message =
+      e instanceof Error && /coupon/i.test(e.message)
+        ? "Impossible de réactiver : la réduction liée à ce code a été supprimée ou a expiré."
+        : e instanceof Error
+          ? e.message
+          : "Erreur Stripe.";
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 

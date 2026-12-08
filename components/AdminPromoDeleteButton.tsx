@@ -17,7 +17,7 @@ export default function AdminPromoDeleteButton({
   async function remove() {
     if (
       !window.confirm(
-        `Supprimer le code ${code} ?\n\nIl ne sera plus utilisable dans le panier. Les commandes deja passees avec ce code ne sont pas affectees.`,
+        `Supprimer définitivement le code ${code} ?\n\nIl ne pourra plus être réactivé (utilise plutôt « Inactif » pour le couper temporairement). Les commandes deja passees avec ce code ne sont pas affectees.`,
       )
     ) {
       return;

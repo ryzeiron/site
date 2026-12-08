@@ -2,12 +2,36 @@ import "server-only";
 
 import { eq, or, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
-import { orders } from "@/lib/db/schema";
+import { orders, siteSettings } from "@/lib/db/schema";
 
 const FIRST_ORDER_PROMO_CODES = new Set(["BIENVENUE"]);
-// Promo de bienvenue (-10 % premiere commande) arretee. Repasser a true pour la relancer
-// (et remettre <PromoBanner /> dans app/layout.tsx).
-const FIRST_ORDER_PROMO_ENABLED = false;
+// Le code BIENVENUE est aussi verifie par le site (premiere commande). Son
+// etat suit l'interrupteur Actif / Inactif de l'admin (site_settings).
+// Par defaut : desactive (promo arretee en novembre 2026).
+const FIRST_ORDER_PROMO_SETTING_KEY = "first_order_promo_enabled";
+
+export async function isFirstOrderPromoEnabled(): Promise<boolean> {
+  try {
+    const [row] = await getDb()
+      .select({ value: siteSettings.value })
+      .from(siteSettings)
+      .where(eq(siteSettings.key, FIRST_ORDER_PROMO_SETTING_KEY))
+      .limit(1);
+    return row?.value === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function setFirstOrderPromoEnabled(enabled: boolean) {
+  await getDb()
+    .insert(siteSettings)
+    .values({ key: FIRST_ORDER_PROMO_SETTING_KEY, value: enabled, updatedAt: new Date() })
+    .onConflictDoUpdate({
+      target: siteSettings.key,
+      set: { value: enabled, updatedAt: new Date() },
+    });
+}
 
 function cleanPromoCode(code: string | undefined | null) {
   return code?.trim().toUpperCase() ?? "";
@@ -57,7 +81,7 @@ export async function getFirstOrderPromoError(
 ) {
   if (!isFirstOrderPromoCode(code)) return null;
 
-  if (!FIRST_ORDER_PROMO_ENABLED) {
+  if (!(await isFirstOrderPromoEnabled())) {
     return "Le code BIENVENUE n'est plus disponible.";
   }
 

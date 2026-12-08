@@ -6,6 +6,7 @@ import AdminCatalogTabs from "@/components/AdminCatalogTabs";
 import AdminFreeShippingPromo from "@/components/AdminFreeShippingPromo";
 import AdminPromoCreator from "@/components/AdminPromoCreator";
 import AdminPromoDeleteButton from "@/components/AdminPromoDeleteButton";
+import AdminPromoToggle from "@/components/AdminPromoToggle";
 import LogoutButton from "@/components/LogoutButton";
 import { isAdmin } from "@/lib/admin/auth";
 import { getFreeShippingPromo } from "@/lib/free-shipping-promo";
@@ -18,6 +19,7 @@ type PromoRow = {
   code: string;
   discount: string;
   active: boolean;
+  canActivate: boolean;
   redemptions: string;
   expiresAt: string;
   customer: string;
@@ -58,7 +60,11 @@ export default async function AdminPromosPage() {
         <AdminPromoCreator />
 
         <section className="rounded-2xl border border-white/10 bg-zinc-950/70 p-4">
-          <h2 className="mb-4 text-xl font-bold text-white">Derniers codes Stripe</h2>
+          <h2 className="mb-1 text-xl font-bold text-white">Codes promo Stripe</h2>
+          <p className="mb-4 text-sm text-gray-400">
+            « Actif / Inactif » coupe ou rallume un code à tout moment. « Supprimer »
+            est définitif.
+          </p>
 
           {!promoResult.ready ? (
             <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 p-4 text-sm text-amber-100">
@@ -89,15 +95,12 @@ export default async function AdminPromosPage() {
                       <td className="py-3 pr-4">{promo.redemptions}</td>
                       <td className="py-3 pr-4">{promo.expiresAt}</td>
                       <td className="py-3 pr-4">
-                        <span
-                          className={`rounded-full px-2 py-1 text-xs font-semibold ${
-                            promo.active
-                              ? "bg-emerald-500/15 text-emerald-200"
-                              : "bg-white/10 text-gray-400"
-                          }`}
-                        >
-                          {promo.active ? "actif" : "inactif"}
-                        </span>
+                        <AdminPromoToggle
+                          promotionCodeId={promo.id}
+                          code={promo.code}
+                          active={promo.active}
+                          canActivate={promo.canActivate}
+                        />
                       </td>
                       <td className="py-3 text-right">
                         <AdminPromoDeleteButton
@@ -120,10 +123,10 @@ export default async function AdminPromosPage() {
 async function getRecentPromos() {
   try {
     const stripe = getStripe();
+    // Codes actifs ET inactifs, pour pouvoir les rallumer.
     const promotionCodes = await stripe.promotionCodes.list({
-      active: true,
       expand: ["data.promotion.coupon", "data.customer"],
-      limit: 30,
+      limit: 50,
     });
 
     return {
@@ -148,6 +151,11 @@ function formatPromotionCode(promo: Stripe.PromotionCode): PromoRow {
     code: promo.code,
     discount: coupon ? formatCoupon(coupon) : "-",
     active: promo.active && Boolean(coupon?.valid),
+    // Rallumable seulement si la reduction existe encore, est valide et que
+    // le code n'a pas expire.
+    canActivate:
+      Boolean(coupon?.valid) &&
+      (!promo.expires_at || promo.expires_at * 1000 > Date.now()),
     redemptions: `${promo.times_redeemed ?? 0}/${
       promo.max_redemptions ?? "illimite"
     }`,
