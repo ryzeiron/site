@@ -4,7 +4,7 @@ import { inArray, sql } from "drizzle-orm";
 import { getSerie, listVariants, type Card } from "./catalog";
 import { getCardsByIds } from "./custom-cards";
 import { getDb } from "./db/client";
-import { stockOverrides, whatnotSaleImports } from "./db/schema";
+import { whatnotSaleImports } from "./db/schema";
 import { applyStockOverrides } from "./stock";
 import { getInStockCandidates, whatnotTitle } from "./whatnot-export";
 
@@ -36,7 +36,7 @@ export type SalesColumns = {
 export type ParsedSalesFile = {
   columns: SalesColumns;
   lines: SalesLine[];
-  cancelled: { row: number; label: string }[];
+  cancelled: { row: number; label: string; column: string }[];
   ignored: { row: number; label: string; reason: string }[];
 };
 
@@ -137,6 +137,10 @@ function normalizeHeader(value: string) {
 
 const NEGATIVE_WORDS = /\b(cancel\w*|annul\w*|refund\w*|rembours\w*|status|statut|date)\b/;
 
+// "Total de la commande", "Montant de la commande"... ne sont pas des numeros.
+const ORDER_ID_EXCLUDE =
+  /\b(cancel\w*|annul\w*|refund\w*|rembours\w*|status|statut|date|total|montant|prix|price|amount|frais|fees?|tax\w*|quantit\w*|qty|nombre|count)\b/;
+
 function findColumn(
   headers: string[],
   exact: string[],
@@ -192,6 +196,7 @@ function detectColumns(rawHeaders: string[]) {
       "n de commande",
     ],
     ["order id", "order number", "commande"],
+    ORDER_ID_EXCLUDE,
   );
 
   // Colonnes de statut (texte) et d'annulation / remboursement (oui / non).
@@ -206,27 +211,36 @@ function detectColumns(rawHeaders: string[]) {
 }
 
 const CANCELLED_TEXT = /(cancel|annul|refund|rembours|fail|echou|echec)/;
+// "No refund", "Not cancelled", "Non annulee", "n'a pas ete rembourse"...
+const NEGATED_TEXT = /\b(no|not|non|pas|aucun\w*|none|false|faux)\b/;
 const TRUE_VALUES = new Set(["true", "yes", "oui", "vrai", "1", "x", "y"]);
 
-function isCancelled(
+// Renvoie l'index de la colonne qui classe la ligne en annulee, sinon -1.
+function cancelledColumn(
   cells: string[],
   statusText: number[],
   statusFlag: number[],
 ) {
   for (const index of statusText) {
-    if (CANCELLED_TEXT.test(normalizeHeader(cells[index] ?? ""))) return true;
+    const value = normalizeHeader(cells[index] ?? "");
+    if (NEGATED_TEXT.test(value)) continue;
+    if (CANCELLED_TEXT.test(value)) return index;
   }
   for (const index of statusFlag) {
-    if (TRUE_VALUES.has(normalizeHeader(cells[index] ?? ""))) return true;
+    if (TRUE_VALUES.has(normalizeHeader(cells[index] ?? ""))) return index;
   }
-  return false;
+  return -1;
 }
 
-function parseQuantity(value: string | undefined) {
-  if (value === undefined || value.trim() === "") return 1;
-  const parsed = Number.parseInt(value.replace(/[^\d-]/g, ""), 10);
-  if (!Number.isFinite(parsed)) return 1;
-  return Math.min(MAX_QUANTITY_PER_LINE, Math.max(0, parsed));
+// null = quantite illisible ("1,5", "abc"...). "1.0" et "1,00" valent 1.
+function parseQuantity(value: string | undefined): number | null {
+  const raw = (value ?? "").replace(/\s+/g, "");
+  if (raw === "") return 1;
+  if (!/^\d+([.,]\d+)?$/.test(raw)) return null;
+  const parsed = Number(raw.replace(",", "."));
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) return null;
+  if (parsed === 0) return 0;
+  return Math.min(MAX_QUANTITY_PER_LINE, parsed);
 }
 
 export function normalizeTitle(value: string) {
@@ -272,8 +286,9 @@ export function parseWhatnotSales(text: string): ParsedSalesFile {
     const orderId = columns.orderId >= 0 ? cells[columns.orderId] ?? "" : "";
     const label = title || sku || `Ligne ${rowNumber}`;
 
-    if (isCancelled(cells, columns.statusText, columns.statusFlag)) {
-      cancelled.push({ row: rowNumber, label });
+    const cancelIndex = cancelledColumn(cells, columns.statusText, columns.statusFlag);
+    if (cancelIndex >= 0) {
+      cancelled.push({ row: rowNumber, label, column: rawHeaders[cancelIndex]?.trim() ?? "" });
       continue;
     }
 
@@ -283,6 +298,10 @@ export function parseWhatnotSales(text: string): ParsedSalesFile {
     }
 
     const quantity = columns.quantity >= 0 ? parseQuantity(cells[columns.quantity]) : 1;
+    if (quantity === null) {
+      ignored.push({ row: rowNumber, label, reason: "Quantité illisible" });
+      continue;
+    }
     if (quantity <= 0) {
       ignored.push({ row: rowNumber, label, reason: "Quantité 0" });
       continue;
@@ -474,117 +493,203 @@ export type SalesGroup = {
   newStock: number;
   lines: number;
   matchedBy: ("sku" | "titre")[];
+  error?: string;
 };
 
-export async function buildSalesGroups(lines: MatchedLine[]): Promise<SalesGroup[]> {
-  const groups = new Map<string, { lines: MatchedLine[]; quantity: number }>();
+type GroupDetail = {
+  group: SalesGroup;
+  lines: MatchedLine[];
+  // Stock du catalogue (sans ligne stock_overrides), null si carte inconnue.
+  baseStock: number | null;
+};
+
+// Regroupe les lignes par carte + variante. Une carte ou variante disparue
+// du site est signalee (error), jamais ignoree en silence.
+async function collectSalesGroups(lines: MatchedLine[]): Promise<GroupDetail[]> {
+  const groups = new Map<string, MatchedLine[]>();
   for (const line of lines) {
     const key = `${line.cardId}\u0000${line.variant}`;
-    const group = groups.get(key) ?? { lines: [], quantity: 0 };
-    group.lines.push(line);
-    group.quantity += line.quantity;
+    const group = groups.get(key) ?? [];
+    group.push(line);
     groups.set(key, group);
   }
 
   const ids = Array.from(new Set(lines.map((line) => line.cardId)));
+  const rawCards = await getCardsByIds(ids);
   const cards = new Map(
-    (await applyStockOverrides(Array.from((await getCardsByIds(ids)).values()))).map(
+    (await applyStockOverrides(Array.from(rawCards.values()))).map(
       (card) => [card.id, card] as const,
     ),
   );
 
-  const result: SalesGroup[] = [];
-  for (const { lines: groupLines, quantity } of groups.values()) {
+  const result: GroupDetail[] = [];
+  for (const groupLines of groups.values()) {
     const { cardId, variant } = groupLines[0];
+    const quantity = groupLines.reduce((sum, line) => sum + line.quantity, 0);
+    const matchedBy = Array.from(new Set(groupLines.map((line) => line.matchedBy)));
     const card = cards.get(cardId);
-    if (!card) continue;
-    const entry = listVariants(card, { includeHidden: true }).find((v) => v.key === variant);
-    const currentStock = entry?.variant.stock ?? 0;
+    const rawCard = rawCards.get(cardId);
+    const entry = card
+      ? listVariants(card, { includeHidden: true }).find((v) => v.key === variant)
+      : undefined;
+    const baseEntry = rawCard
+      ? listVariants(rawCard, { includeHidden: true }).find((v) => v.key === variant)
+      : undefined;
+
+    if (!card || !entry || !baseEntry) {
+      const label = groupLines[0].title || groupLines[0].sku || cardId;
+      result.push({
+        group: {
+          cardId,
+          variant,
+          name: card?.name ?? label,
+          number: card?.number ?? "",
+          serie: card ? getSerie(card.serieId)?.name ?? "" : "",
+          rarity: variant,
+          currentStock: 0,
+          quantity,
+          newStock: 0,
+          lines: groupLines.length,
+          matchedBy,
+          error: card
+            ? "Variante introuvable sur le site : stock non modifié"
+            : "Carte introuvable sur le site : stock non modifié",
+        },
+        lines: groupLines,
+        baseStock: null,
+      });
+      continue;
+    }
+
+    const currentStock = entry.variant.stock;
     result.push({
-      cardId,
-      variant,
-      name: card.name,
-      number: card.number,
-      serie: getSerie(card.serieId)?.name ?? "",
-      rarity: entry?.variant.rarity ?? "",
-      currentStock,
-      quantity,
-      newStock: Math.max(0, currentStock - quantity),
-      lines: groupLines.length,
-      matchedBy: Array.from(new Set(groupLines.map((line) => line.matchedBy))),
+      group: {
+        cardId,
+        variant,
+        name: card.name,
+        number: card.number,
+        serie: getSerie(card.serieId)?.name ?? "",
+        rarity: entry.variant.rarity,
+        currentStock,
+        quantity,
+        newStock: Math.max(0, currentStock - quantity),
+        lines: groupLines.length,
+        matchedBy,
+      },
+      lines: groupLines,
+      baseStock: baseEntry.variant.stock,
     });
   }
 
   return result.sort(
-    (a, b) => a.serie.localeCompare(b.serie, "fr") || a.number.localeCompare(b.number, "fr", { numeric: true }),
+    (a, b) =>
+      a.group.serie.localeCompare(b.group.serie, "fr") ||
+      a.group.number.localeCompare(b.group.number, "fr", { numeric: true }),
   );
+}
+
+export async function buildSalesGroups(lines: MatchedLine[]): Promise<SalesGroup[]> {
+  return (await collectSalesGroups(lines)).map((detail) => detail.group);
 }
 
 // ---------- Application ----------
 
-export type AppliedGroup = SalesGroup & { error?: string };
+export type AppliedGroup = SalesGroup;
 
-// Enregistre les lignes puis baisse le stock (jamais sous 0). L'insertion
-// avec ON CONFLICT DO NOTHING garantit qu'une ligne n'est retiree qu'une fois,
-// meme si le bouton est clique deux fois.
+type ApplyRow = {
+  line_count: number;
+  quantity: number;
+  previous_stock: number;
+  new_stock: number | null;
+};
+
+// Une requete SQL par carte / variante, donc atomique : les lignes sont
+// enregistrees (ON CONFLICT DO NOTHING : jamais deux fois, meme en cas de
+// double clic) ET le stock baisse de la somme des lignes vraiment ajoutees
+// (jamais sous 0), ou rien du tout en cas d'erreur.
+async function applyGroup(detail: GroupDetail, baseStock: number) {
+  const { cardId, variant } = detail.group;
+  const values = sql.join(
+    detail.lines.map(
+      (line) =>
+        sql`(${crypto.randomUUID()}, ${line.lineKey}, ${cardId}, ${variant}, ${line.quantity}::integer)`,
+    ),
+    sql`, `,
+  );
+
+  const result = await getDb().execute<ApplyRow>(sql`
+    WITH new_lines AS (
+      INSERT INTO whatnot_sale_imports (id, line_key, card_id, variant, quantity)
+      VALUES ${values}
+      ON CONFLICT (line_key) DO NOTHING
+      RETURNING quantity
+    ),
+    total AS (
+      SELECT COUNT(*)::integer AS line_count, COALESCE(SUM(quantity), 0)::integer AS quantity
+      FROM new_lines
+    ),
+    previous AS (
+      SELECT stock FROM stock_overrides WHERE card_id = ${cardId} AND variant = ${variant}
+    ),
+    updated AS (
+      INSERT INTO stock_overrides (card_id, variant, stock, updated_at)
+      SELECT ${cardId}, ${variant}, GREATEST(0, ${baseStock}::integer - total.quantity), now()
+      FROM total
+      WHERE total.line_count > 0
+      ON CONFLICT (card_id, variant) DO UPDATE SET
+        stock = GREATEST(0, stock_overrides.stock - (SELECT quantity FROM total)),
+        updated_at = now()
+      RETURNING stock
+    )
+    SELECT
+      total.line_count,
+      total.quantity,
+      COALESCE((SELECT stock FROM previous), ${baseStock}::integer)::integer AS previous_stock,
+      (SELECT stock FROM updated) AS new_stock
+    FROM total
+  `);
+
+  const row = result.rows[0];
+  if (!row) throw new Error("Réponse vide de la base");
+  return {
+    lineCount: Number(row.line_count),
+    quantity: Number(row.quantity),
+    previousStock: Number(row.previous_stock),
+    newStock: row.new_stock === null ? null : Number(row.new_stock),
+  };
+}
+
 export async function applySalesLines(lines: MatchedLine[]) {
-  const db = getDb();
-  const insertedKeys = new Set<string>();
-
-  for (let i = 0; i < lines.length; i += 200) {
-    const rows = await db
-      .insert(whatnotSaleImports)
-      .values(
-        lines.slice(i, i + 200).map((line) => ({
-          id: crypto.randomUUID(),
-          lineKey: line.lineKey,
-          cardId: line.cardId,
-          variant: line.variant,
-          quantity: line.quantity,
-        })),
-      )
-      .onConflictDoNothing({ target: whatnotSaleImports.lineKey })
-      .returning({ lineKey: whatnotSaleImports.lineKey });
-    for (const row of rows) insertedKeys.add(row.lineKey);
-  }
-
-  const toApply = lines.filter((line) => insertedKeys.has(line.lineKey));
-  const groups = await buildSalesGroups(toApply);
+  const details = await collectSalesGroups(lines);
   const applied: AppliedGroup[] = [];
+  let skippedLines = 0;
 
-  for (const group of groups) {
-    const groupKeys = toApply
-      .filter((line) => line.cardId === group.cardId && line.variant === group.variant)
-      .map((line) => line.lineKey);
+  for (const detail of details) {
+    const { group } = detail;
+    if (group.error || detail.baseStock === null) {
+      applied.push({ ...group, newStock: group.currentStock });
+      continue;
+    }
     try {
-      const [row] = await db
-        .insert(stockOverrides)
-        .values({ cardId: group.cardId, variant: group.variant, stock: group.newStock })
-        .onConflictDoUpdate({
-          target: [stockOverrides.cardId, stockOverrides.variant],
-          set: {
-            stock: sql`GREATEST(0, ${stockOverrides.stock} - ${group.quantity})`,
-            updatedAt: new Date(),
-          },
-        })
-        .returning({ stock: stockOverrides.stock });
-      applied.push({ ...group, newStock: row?.stock ?? group.newStock });
+      const outcome = await applyGroup(detail, detail.baseStock);
+      skippedLines += group.lines - outcome.lineCount;
+      // Toutes les lignes deja importees entre l'apercu et la validation.
+      if (outcome.lineCount === 0 || outcome.newStock === null) continue;
+      applied.push({
+        ...group,
+        currentStock: outcome.previousStock,
+        quantity: outcome.quantity,
+        lines: outcome.lineCount,
+        newStock: outcome.newStock,
+      });
     } catch (error) {
-      // Stock non modifie : on libere les lignes pour pouvoir reessayer.
-      await db
-        .delete(whatnotSaleImports)
-        .where(inArray(whatnotSaleImports.lineKey, groupKeys))
-        .catch(() => undefined);
       applied.push({
         ...group,
         newStock: group.currentStock,
-        error: error instanceof Error ? error.message : "Erreur stock",
+        error: `${error instanceof Error ? error.message : "Erreur stock"} (stock non modifié, réessaie)`,
       });
     }
   }
 
-  return {
-    applied,
-    skippedLines: lines.length - toApply.length,
-  };
+  return { applied, skippedLines };
 }

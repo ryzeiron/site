@@ -32,7 +32,7 @@ type SalesResult = {
   };
   totalLines: number;
   groups: Group[];
-  cancelled: { row: number; label: string }[];
+  cancelled: { row: number; label: string; column: string }[];
   ignored: { row: number; label: string; reason: string }[];
   unmatched: { row: number; sku: string; title: string; quantity: number; reason: string }[];
   alreadyImported: { row: number; label: string; quantity: number }[];
@@ -82,8 +82,15 @@ export default function AdminWhatnotSalesImport() {
     }
   }
 
-  const units = result?.groups.reduce((sum, group) => sum + group.quantity, 0) ?? 0;
+  const validGroups = result?.groups.filter((group) => !group.error) ?? [];
+  const failedGroups = result?.groups.filter((group) => group.error) ?? [];
+  const units = validGroups.reduce((sum, group) => sum + group.quantity, 0);
   const applied = result?.action === "apply";
+  const cancelledColumns = Array.from(
+    new Set(result?.cancelled.map((line) => line.column).filter(Boolean) ?? []),
+  );
+  const mostlyCancelled =
+    result !== null && result.totalLines > 0 && result.cancelled.length * 2 > result.totalLines;
 
   return (
     <div className="space-y-4">
@@ -125,8 +132,24 @@ export default function AdminWhatnotSalesImport() {
           {applied ? (
             <p className="rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-100">
               Stock mis à jour : {result.units ?? 0} carte(s) retirée(s) sur{" "}
-              {result.groups.filter((group) => !group.error).length} référence(s).
+              {validGroups.length} référence(s).
               {result.skippedLines ? ` ${result.skippedLines} ligne(s) déjà importée(s) ignorée(s).` : ""}
+            </p>
+          ) : null}
+
+          {failedGroups.length > 0 ? (
+            <p className="rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+              {failedGroups.length} référence(s) en erreur : stock non modifié pour celles-ci (détail
+              dans le tableau).{applied ? " Corrige puis relance l'import : les autres ventes ne seront pas retirées deux fois." : ""}
+            </p>
+          ) : null}
+
+          {mostlyCancelled ? (
+            <p className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+              Attention : {result.cancelled.length} ligne(s) sur {result.totalLines} sont classées
+              annulées ou remboursées d&apos;après la colonne «{" "}
+              {cancelledColumns.join(" », « ") || "statut"} ». Vérifie que cette colonne indique
+              bien une annulation : ces ventes ne seront pas retirées du stock.
             </p>
           ) : null}
 
@@ -183,13 +206,17 @@ export default function AdminWhatnotSalesImport() {
                         </td>
                         <td
                           className={`px-3 py-2 text-right font-semibold ${
-                            !applied && group.quantity > group.currentStock
-                              ? "text-amber-300"
-                              : "text-emerald-300"
+                            group.error
+                              ? "text-red-300"
+                              : !applied && group.quantity > group.currentStock
+                                ? "text-amber-300"
+                                : "text-emerald-300"
                           }`}
                         >
-                          {group.newStock}
-                          {!applied && group.quantity > group.currentStock ? " (stock insuffisant)" : ""}
+                          {group.error ? "-" : group.newStock}
+                          {!applied && !group.error && group.quantity > group.currentStock
+                            ? " (stock insuffisant)"
+                            : ""}
                         </td>
                       </tr>
                     ))}
@@ -230,7 +257,7 @@ export default function AdminWhatnotSalesImport() {
             />
           ) : null}
 
-          {!applied && result.groups.length > 0 ? (
+          {!applied && validGroups.length > 0 ? (
             <button
               type="button"
               onClick={() => send("apply")}
