@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { users, passwordResets } from "@/lib/db/schema";
 import { sendMail, passwordResetEmail } from "@/lib/mail";
+import { limitPublicForm } from "@/lib/rate-limit";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -19,6 +20,10 @@ export async function POST(request: Request) {
   if (!EMAIL_RE.test(email)) {
     return NextResponse.json({ error: "Email invalide." }, { status: 400 });
   }
+
+  // 5 demandes par heure et par IP
+  const limited = await limitPublicForm(request, "forgot_password");
+  if (limited) return limited;
 
   const db = getDb();
   const userRows = await db

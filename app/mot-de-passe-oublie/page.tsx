@@ -7,15 +7,24 @@ export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
-    await fetch("/api/auth/forgot-password", {
+    setError(null);
+    const res = await fetch("/api/auth/forgot-password", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email }),
-    }).catch(() => {});
+    }).catch(() => null);
+    // Trop de demandes : on affiche le delai au lieu du message de succes
+    if (res?.status === 429) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setError(data.error ?? "Trop de demandes. Réessaie plus tard.");
+      setLoading(false);
+      return;
+    }
     setSubmitted(true);
     setLoading(false);
   }
@@ -55,6 +64,12 @@ export default function ForgotPasswordPage() {
                 autoComplete="email"
               />
             </div>
+
+            {error && (
+              <p className="text-sm text-red-300 bg-red-500/10 border border-red-500/30 rounded p-2">
+                {error}
+              </p>
+            )}
 
             <button
               type="submit"
