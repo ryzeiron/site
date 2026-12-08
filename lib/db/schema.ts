@@ -338,3 +338,13 @@ export const siteSettings = pgTable("site_settings", {
   value: jsonb("value").notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// Tentatives par IP pour limiter les abus (connexion admin, mot de passe
+// oublie, formulaire de contact). "scope" distingue chaque formulaire.
+export const adminLoginAttempts = pgTable("admin_login_attempts", {
+  id: text("id").primaryKey(),
+  scope: text("scope").notNull().default("admin_login"),
+  ip: text("ip").notNull(),
+  success: boolean("success").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

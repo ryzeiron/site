@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { Children, type ReactNode } from "react";
 import { and, desc, ne } from "drizzle-orm";
 import AdminCatalogTabs from "@/components/AdminCatalogTabs";
+import LogoutAllDevicesButton from "@/components/LogoutAllDevicesButton";
 import LogoutButton from "@/components/LogoutButton";
 import { isAdmin } from "@/lib/admin/auth";
 import { CARDS, resolveVariant, type Card } from "@/lib/catalog";
@@ -214,7 +215,10 @@ export default async function AdminDashboardPage() {
           </p>
         </div>
 
-        <LogoutButton />
+        <div className="flex flex-wrap justify-end gap-2">
+          <LogoutAllDevicesButton />
+          <LogoutButton />
+        </div>
       </div>
 
       <AdminCatalogTabs

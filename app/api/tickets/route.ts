@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import { getDb } from "@/lib/db/client";
 import { tickets } from "@/lib/db/schema";
 import { sendToAdmin, ticketAdminEmail } from "@/lib/mail";
+import { limitPublicForm } from "@/lib/rate-limit";
 
 type Body = {
   subject?: string;
@@ -51,6 +52,10 @@ export async function POST(request: Request) {
   if (!EMAIL_RE.test(email)) {
     return NextResponse.json({ error: "Email invalide." }, { status: 400 });
   }
+
+  // 5 messages par heure et par IP
+  const limited = await limitPublicForm(request, "ticket");
+  if (limited) return limited;
 
   try {
     const db = getDb();
