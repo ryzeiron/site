@@ -29,6 +29,7 @@ const STATUS_LABELS: Record<string, string> = {
   shipped: "Colis expédié",
   ready_for_pickup: "Colis à retirer",
   picked_up: "Colis retiré",
+  refunded: "Annulée et remboursée",
 };
 
 function formatDate(value: Date | string | null | undefined) {
@@ -57,6 +58,9 @@ function statusClass(status: string) {
   }
   if (status === "picked_up") {
     return "border-fuchsia-400/35 bg-fuchsia-500/15 text-fuchsia-200";
+  }
+  if (status === "refunded") {
+    return "border-red-400/35 bg-red-500/15 text-red-200";
   }
   return "border-white/15 bg-white/10 text-gray-200";
 }
@@ -168,6 +172,7 @@ export default async function AdminDashboardPage() {
             ne(orders.status, "shipped"),
             ne(orders.status, "ready_for_pickup"),
             ne(orders.status, "picked_up"),
+            ne(orders.status, "refunded"),
           ),
         )
         .orderBy(desc(orders.createdAt))

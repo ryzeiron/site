@@ -119,6 +119,59 @@ export async function redeemPoints({
   return { spent: points, balance: updated.balance };
 }
 
+// Annulation d'une commande : retire les points gagnes et rend les points
+// depenses, en une seule ligne "refund". Idempotent grace au ledger.
+export async function refundOrderPoints({
+  userId,
+  orderId,
+}: {
+  userId: string;
+  orderId: string;
+}): Promise<{ removed: number; restored: number; balance: number } | null> {
+  const db = getDb();
+
+  const rows = await db
+    .select({ delta: loyaltyLedger.delta, reason: loyaltyLedger.reason })
+    .from(loyaltyLedger)
+    .where(
+      and(eq(loyaltyLedger.userId, userId), eq(loyaltyLedger.orderId, orderId)),
+    );
+
+  if (rows.some((row) => row.reason === "refund")) return null;
+
+  const earned = rows
+    .filter((row) => row.reason === "order")
+    .reduce((total, row) => total + row.delta, 0);
+  const spent = rows
+    .filter((row) => row.reason === "redeem")
+    .reduce((total, row) => total - row.delta, 0);
+  const delta = spent - earned;
+
+  if (earned === 0 && spent === 0) return null;
+
+  const previousBalance = await getPointsBalance(userId);
+
+  // Le solde ne descend jamais sous 0 (points gagnes deja depenses ailleurs).
+  const [updated] = await db
+    .update(users)
+    .set({ pointsBalance: sql`GREATEST(${users.pointsBalance} + ${delta}, 0)` })
+    .where(eq(users.id, userId))
+    .returning({ balance: users.pointsBalance });
+
+  if (!updated) return null;
+
+  await db.insert(loyaltyLedger).values({
+    id: randomUUID(),
+    userId,
+    orderId,
+    delta: updated.balance - previousBalance,
+    reason: "refund",
+    balanceAfter: updated.balance,
+  });
+
+  return { removed: earned, restored: spent, balance: updated.balance };
+}
+
 export async function getPointsBalance(userId: string): Promise<number> {
   const [row] = await getDb()
     .select({ balance: users.pointsBalance })
@@ -148,11 +201,12 @@ export async function getOrderLoyaltySummary(orderId: string): Promise<{
 
   if (rows.length === 0) return null;
 
+  // Les lignes "refund" (commande annulee) ne sont ni un gain ni une depense.
   const earned = rows
-    .filter((row) => row.delta > 0)
+    .filter((row) => row.reason === "order" && row.delta > 0)
     .reduce((total, row) => total + row.delta, 0);
   const spent = rows
-    .filter((row) => row.delta < 0)
+    .filter((row) => row.reason === "redeem" && row.delta < 0)
     .reduce((total, row) => total - row.delta, 0);
 
   // Le solde vient du compte, pas du ledger : d'autres commandes ont pu passer

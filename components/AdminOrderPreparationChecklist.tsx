@@ -2,6 +2,12 @@
 
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  ORDER_STATUS_LABELS,
+  STATUS_AFTER_PREPARATION,
+  isToPrepareStatus,
+} from "@/lib/order-status";
 
 const CHANGE_EVENT = "pokedel-admin-order-preparation-change";
 const preparedCache = new Map<string, string[]>();
@@ -73,6 +79,18 @@ async function replacePrepared(orderId: string, items: string[]) {
   return Array.isArray(data.items) ? data.items : items;
 }
 
+async function markPreparationDone(orderId: string) {
+  const response = await fetch("/api/admin/orders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ orderId, action: "preparation_done" }),
+  });
+  const data = (await response.json().catch(() => ({}))) as { error?: string };
+  if (!response.ok) {
+    throw new Error(data.error ?? "Changement de statut impossible.");
+  }
+}
+
 async function setPreparedItem(orderId: string, itemKey: string, prepared: boolean) {
   const response = await fetch("/api/admin/order-preparation", {
     method: "POST",
@@ -135,16 +153,37 @@ function usePreparedState(orderId: string, validItems?: Set<string>) {
 export function AdminOrderPreparationProgress({
   orderId,
   items,
+  orderStatus,
 }: {
   orderId: string;
   items: string[];
+  orderStatus: string;
 }) {
+  const router = useRouter();
+  const [advancing, setAdvancing] = useState(false);
   const validItems = useMemo(() => Array.from(new Set(items)), [items]);
   const validSet = useMemo(() => new Set(validItems), [validItems]);
   const { prepared, loading, error, setError } = usePreparedState(orderId, validSet);
   const preparedCount = validItems.filter((item) => prepared.has(item)).length;
   const total = validItems.length;
   const percent = total > 0 ? Math.round((preparedCount / total) * 100) : 0;
+  // Tout est coche alors que la commande est encore "a preparer" : on propose
+  // de passer a l'etape suivante en un clic.
+  const canAdvance =
+    !loading && total > 0 && preparedCount === total && isToPrepareStatus(orderStatus);
+
+  async function advanceStatus() {
+    setError(null);
+    setAdvancing(true);
+    try {
+      await markPreparationDone(orderId);
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Changement de statut impossible.");
+    } finally {
+      setAdvancing(false);
+    }
+  }
 
   async function markAllPrepared() {
     setError(null);
@@ -197,6 +236,19 @@ export function AdminOrderPreparationProgress({
           </button>
         </div>
       </div>
+
+      {canAdvance ? (
+        <button
+          type="button"
+          onClick={advanceStatus}
+          disabled={advancing}
+          className="mt-3 w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+        >
+          {advancing
+            ? "Mise à jour..."
+            : `Préparation terminée → passer en « ${ORDER_STATUS_LABELS[STATUS_AFTER_PREPARATION]} »`}
+        </button>
+      ) : null}
 
       {error ? <div className="mt-2 text-xs text-red-200">{error}</div> : null}
 

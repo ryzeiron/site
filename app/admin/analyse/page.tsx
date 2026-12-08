@@ -126,6 +126,7 @@ const STATUS_LABELS: Record<string, string> = {
   shipped: "Expédiées",
   ready_for_pickup: "Colis à retirer",
   picked_up: "Retirées",
+  refunded: "Annulées et remboursées",
 };
 
 const STATUS_TONES: Record<string, StatTone> = {
@@ -135,6 +136,7 @@ const STATUS_TONES: Record<string, StatTone> = {
   shipped: "blue",
   ready_for_pickup: "emerald",
   picked_up: "fuchsia",
+  refunded: "zinc",
 };
 
 export default async function AdminAnalyticsPage() {
@@ -174,19 +176,21 @@ export default async function AdminAnalyticsPage() {
   const analyticsByOrderId = new Map(
     analyticsResult.rows.map((row) => [row.orderId, row]),
   );
+  // Les commandes annulées et remboursées ne comptent pas dans les ventes.
+  const salesRows = orderRows.filter((order) => order.status !== "refunded");
   const now = new Date();
-  const summaries = buildMonthlySummaries(orderRows, analyticsByOrderId);
-  const total = summarizePeriod(orderRows, analyticsByOrderId);
+  const summaries = buildMonthlySummaries(salesRows, analyticsByOrderId);
+  const total = summarizePeriod(salesRows, analyticsByOrderId);
   const today = summarizePeriod(
-    filterOrdersSince(orderRows, startOfDay(now)),
+    filterOrdersSince(salesRows, startOfDay(now)),
     analyticsByOrderId,
   );
   const last7Days = summarizePeriod(
-    filterOrdersSince(orderRows, daysAgo(now, 7)),
+    filterOrdersSince(salesRows, daysAgo(now, 7)),
     analyticsByOrderId,
   );
   const last30Days = summarizePeriod(
-    filterOrdersSince(orderRows, daysAgo(now, 30)),
+    filterOrdersSince(salesRows, daysAgo(now, 30)),
     analyticsByOrderId,
   );
   const currentMonthKey = getMonthKey(now);
@@ -203,9 +207,9 @@ export default async function AdminAnalyticsPage() {
     (best, month) => (!best || month.totalCents > best.totalCents ? month : best),
     null,
   );
-  const topCustomers = buildTopCustomers(orderRows, analyticsByOrderId);
+  const topCustomers = buildTopCustomers(salesRows, analyticsByOrderId);
   const statusStats = buildStatusStats(orderRows);
-  const dailySummaries = buildDailySummaries(orderRows, analyticsByOrderId, 14);
+  const dailySummaries = buildDailySummaries(salesRows, analyticsByOrderId, 14);
   const cartStats = buildCartStats(cartsResult.rows);
   const visitorStats = buildVisitorStats(
     visitorHistoryResult.dailyRows,
@@ -841,16 +845,17 @@ function buildLoyaltyStats(
   let spent = 0;
   const redeemsByPoints = new Map<number, number>();
 
+  // Les lignes "refund" (commande annulee) ne sont ni un gain ni une depense :
+  // gagnes = commandes et ajouts manuels, depenses = avantages utilises.
   for (const row of ledger) {
-    if (row.delta > 0) {
+    if ((row.reason === "order" || row.reason === "manual") && row.delta > 0) {
       earned += row.delta;
       continue;
     }
 
-    const points = -row.delta;
-    spent += points;
-
-    if (row.reason === "redeem") {
+    if (row.reason === "redeem" && row.delta < 0) {
+      const points = -row.delta;
+      spent += points;
       redeemsByPoints.set(points, (redeemsByPoints.get(points) ?? 0) + 1);
     }
   }

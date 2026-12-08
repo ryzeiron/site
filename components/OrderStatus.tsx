@@ -51,6 +51,11 @@ const STATUS_LABELS: Record<string, { title: string; detail: string }> = {
     title: "Colis retiré",
     detail: "Le colis a été récupéré. Merci pour votre commande.",
   },
+  refunded: {
+    title: "Commande annulée et remboursée",
+    detail:
+      "La commande a été annulée et le paiement remboursé sur ton moyen de paiement.",
+  },
 };
 
 const STATUS_STEPS = [
@@ -171,7 +176,9 @@ export default async function OrderStatus({
   // Le metadata Stripe dit si la commande vient d'un compte, meme avant que le
   // webhook ait cree la ligne en base : c'est ce qui distingue "points a venir"
   // d'une commande invite, qui n'en aura jamais.
-  const expectsLoyalty = Boolean(session?.metadata?.user_id) && !loyalty;
+  const isRefunded = statusKey === "refunded";
+  const expectsLoyalty =
+    Boolean(session?.metadata?.user_id) && !loyalty && !isRefunded;
 
   if (!session && !order) {
     return (
@@ -216,7 +223,8 @@ export default async function OrderStatus({
         <p className="mt-2 text-emerald-100/80">{status.detail}</p>
 
         <div className="mt-5 grid gap-2 sm:grid-cols-5">
-          {STATUS_STEPS.map((step, index) => {
+          {/* Commande annulée : pas de frise d'étapes. */}
+          {(statusKey === "refunded" ? [] : STATUS_STEPS).map((step, index) => {
             const done = index <= activeStepIndex && statusKey !== "pending";
             const current = index === activeStepIndex && statusKey !== "pending";
 
@@ -270,7 +278,14 @@ export default async function OrderStatus({
         ) : null}
       </section>
 
-      {loyalty ? (
+      {/* Commande annulée : pas de "+X points gagnés" ni d'animation. */}
+      {loyalty && isRefunded && (loyalty.earned > 0 || loyalty.spent > 0) ? (
+        <section className="mt-6 rounded-2xl border border-white/10 bg-zinc-900/70 p-5 text-sm text-zinc-300">
+          Points annulés.
+        </section>
+      ) : null}
+
+      {loyalty && !isRefunded ? (
         <LoyaltyRewardAnimation
           earned={loyalty.earned}
           spent={loyalty.spent}

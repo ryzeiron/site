@@ -2,22 +2,19 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import {
+  MANUAL_ORDER_STATUSES,
+  ORDER_STATUS_LABELS,
+  isManualOrderStatus,
+  type OrderStatus,
+} from "@/lib/order-status";
 
-type OrderStatus =
-  | "paid"
-  | "label_to_create"
-  | "label_created"
-  | "shipped"
-  | "ready_for_pickup"
-  | "picked_up";
-
-const STATUS_OPTIONS: { value: OrderStatus; label: string }[] = [
-  { value: "paid", label: "Commande payée" },
-  { value: "label_created", label: "Prête à déposer" },
-  { value: "shipped", label: "Colis expédié" },
-  { value: "ready_for_pickup", label: "Colis à retirer" },
-  { value: "picked_up", label: "Colis retiré" },
-];
+// Tous les statuts choisissables a la main, "À préparer" compris.
+const STATUS_OPTIONS: { value: OrderStatus; label: string }[] =
+  MANUAL_ORDER_STATUSES.map((value) => ({
+    value,
+    label: ORDER_STATUS_LABELS[value],
+  }));
 
 export default function AdminOrderShippingForm({
   orderId,
@@ -33,7 +30,7 @@ export default function AdminOrderShippingForm({
   const router = useRouter();
 
   const [status, setStatus] = useState<OrderStatus>(
-    isOrderStatus(initialStatus) ? initialStatus : "paid",
+    isManualOrderStatus(initialStatus) ? initialStatus : "paid",
   );
   const [expeditionNumber, setExpeditionNumber] = useState(
     initialExpeditionNumber ?? "",
@@ -218,8 +215,4 @@ export default function AdminOrderShippingForm({
       ) : null}
     </div>
   );
-}
-
-function isOrderStatus(value: string): value is OrderStatus {
-  return STATUS_OPTIONS.some((option) => option.value === value);
 }

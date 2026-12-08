@@ -16,6 +16,13 @@ type SendOrderReviewRequestEmailInput = {
   orderId: string;
 };
 
+type SendOrderRefundedEmailInput = {
+  to: string;
+  customerName: string | null;
+  orderId: string;
+  amount: string | null;
+};
+
 type SendRestockEmailInput = {
   to: string;
   cardName: string;
@@ -309,6 +316,82 @@ export async function sendRestockEmail({
         "Elle est maintenant disponible sur PokeDel.",
         "",
         `Voir la carte : ${cardUrl}`,
+        "",
+        "L'équipe PokeDel",
+      ].join("\n"),
+    }),
+  });
+
+  if (!response.ok) {
+    const message = await response.text().catch(() => "");
+    throw new Error(
+      message || "Le service email a refusé l'envoi du message.",
+    );
+  }
+}
+
+export async function sendOrderRefundedEmail({
+  to,
+  customerName,
+  orderId,
+  amount,
+}: SendOrderRefundedEmailInput) {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = getFromAddress();
+
+  if (!apiKey || !from) {
+    throw new Error(
+      "Email non configure. Ajoute RESEND_API_KEY et EMAIL_FROM dans les variables d'environnement.",
+    );
+  }
+
+  const siteUrl = normalizeSiteUrl(
+    process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000",
+  );
+  const orderUrl = `${siteUrl}/commande/${orderId}`;
+  const contactUrl = `${siteUrl}/contact`;
+  const firstName = customerName?.trim() || "Client";
+  const amountLine = amount
+    ? `Le remboursement de ${amount} a été effectué sur votre moyen de paiement.`
+    : "Le remboursement a été effectué sur votre moyen de paiement.";
+
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from,
+      to,
+      subject: "Votre commande PokeDel a été annulée et remboursée",
+      html: `
+        <div style="font-family:Arial,sans-serif;line-height:1.6;color:#111827">
+          <h1 style="font-size:22px;margin:0 0 16px">Commande annulée et remboursée</h1>
+          <p>Bonjour ${escapeHtml(firstName)},</p>
+          <p>Votre commande PokeDel a été annulée.</p>
+          <p>${escapeHtml(amountLine)}</p>
+          <p>Selon votre banque, il peut apparaître sur votre compte sous 5 à 10 jours ouvrés.</p>
+          <p>
+            Référence de la commande :
+            <a href="${orderUrl}">${orderUrl}</a>
+          </p>
+          <p>
+            Une question ? Contactez-nous ici :
+            <a href="${contactUrl}">${contactUrl}</a>
+          </p>
+          <p>L'équipe PokeDel</p>
+        </div>
+      `,
+      text: [
+        `Bonjour ${firstName},`,
+        "",
+        "Votre commande PokeDel a été annulée.",
+        amountLine,
+        "Selon votre banque, il peut apparaître sur votre compte sous 5 à 10 jours ouvrés.",
+        "",
+        `Référence de la commande : ${orderUrl}`,
+        `Une question ? ${contactUrl}`,
         "",
         "L'équipe PokeDel",
       ].join("\n"),

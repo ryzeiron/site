@@ -39,6 +39,7 @@ const STATUS_LABELS: Record<string, string> = {
   shipped: "Colis expédié",
   ready_for_pickup: "Colis à retirer",
   picked_up: "Colis retiré",
+  refunded: "Annulée et remboursée",
 };
 
 function formatDate(value: Date | string | null | undefined) {

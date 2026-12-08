@@ -113,7 +113,7 @@ async function getOrderLoyalty(orderIds: string[]) {
         tierLabel: null,
       };
 
-      if (row.delta > 0) {
+      if (row.reason === "order" && row.delta > 0) {
         current.earnedPoints += row.delta;
       } else if (row.reason === "redeem") {
         const points = -row.delta;

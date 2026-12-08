@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import LogoutButton from "@/components/LogoutButton";
 import AdminOrderShippingForm from "@/components/AdminOrderShippingForm";
 import AdminOrderDeleteButton from "@/components/AdminOrderDeleteButton";
 import AdminPaymentsCheck from "@/components/AdminPaymentsCheck";
+import AdminOrderRefundButton from "@/components/AdminOrderRefundButton";
 import {
   AdminOrderPreparedGroup,
   AdminOrderPreparedItem,
@@ -19,6 +20,13 @@ import {
   buildOrderContents,
   type OrderContent,
 } from "@/lib/order-contents";
+import {
+  TO_PREPARE_STATUSES,
+  isOrderStatus,
+  isToPrepareStatus,
+  orderStatusLabel,
+  type OrderStatus,
+} from "@/lib/order-status";
 
 export const dynamic = "force-dynamic";
 
@@ -27,34 +35,14 @@ type Search = {
   page?: string;
 };
 
-type OrderStatus =
-  | "paid"
-  | "label_to_create"
-  | "label_created"
-  | "shipped"
-  | "ready_for_pickup"
-  | "picked_up";
+// "to_prepare" regroupe tous les statuts "à préparer" (même définition que le
+// compteur), les autres filtres sont des statuts simples.
+type OrderFilter = OrderStatus | "to_prepare";
 
 const PAGE_SIZE = 25;
 
-const STATUS_LABELS: Record<string, string> = {
-  paid: "Commande payée",
-  label_to_create: "À préparer",
-  label_created: "Prête à déposer",
-  shipped: "Colis expédié",
-  ready_for_pickup: "Colis à retirer",
-  picked_up: "Colis retiré",
-};
-
-function isOrderStatus(value?: string): value is OrderStatus {
-  return (
-    value === "paid" ||
-    value === "label_to_create" ||
-    value === "label_created" ||
-    value === "shipped" ||
-    value === "ready_for_pickup" ||
-    value === "picked_up"
-  );
+function isOrderFilter(value?: string): value is OrderFilter {
+  return value === "to_prepare" || isOrderStatus(value);
 }
 
 function parsePage(value?: string) {
@@ -62,7 +50,7 @@ function parsePage(value?: string) {
   return Number.isFinite(page) && page > 0 ? page : 1;
 }
 
-function ordersHref(status: OrderStatus | "", page = 1) {
+function ordersHref(status: OrderFilter | "", page = 1) {
   const params = new URLSearchParams();
   if (status) params.set("status", status);
   if (page > 1) params.set("page", String(page));
@@ -87,6 +75,9 @@ function statusClass(status: string) {
   if (status === "picked_up") {
     return "border-fuchsia-400/35 bg-fuchsia-500/15 text-fuchsia-200";
   }
+  if (status === "refunded") {
+    return "border-red-400/35 bg-red-500/15 text-red-200";
+  }
   return "border-white/15 bg-white/10 text-gray-200";
 }
 
@@ -108,11 +99,23 @@ function preparationItemIds(content: OrderContent) {
   ];
 }
 
+function refundAmountLabel(content?: OrderContent) {
+  if (!content || content.error) return null;
+  const totalCents =
+    content.orderTotalCents ??
+    content.itemsTotalCents +
+      (content.shippingTotalCents ?? 0) -
+      content.discountTotalCents;
+  return formatCents(totalCents);
+}
+
 function OrderContentDetails({
   orderId,
+  orderStatus,
   content,
 }: {
   orderId: string;
+  orderStatus: string;
   content?: OrderContent;
 }) {
   if (!content) return null;
@@ -156,6 +159,7 @@ function OrderContentDetails({
       <AdminOrderPreparationProgress
         orderId={orderId}
         items={preparationItemIds(content)}
+        orderStatus={orderStatus}
       />
 
       <div className="flex flex-col gap-4">
@@ -356,7 +360,7 @@ export default async function AdminOrdersPage({
   if (!(await isAdmin())) redirect("/admin/login");
 
   const params = await searchParams;
-  const status = isOrderStatus(params.status) ? params.status : "";
+  const status = isOrderFilter(params.status) ? params.status : "";
   const currentPage = parsePage(params.page);
   const offset = (currentPage - 1) * PAGE_SIZE;
   const db = getDb();
@@ -365,7 +369,11 @@ export default async function AdminOrdersPage({
       ? db
           .select()
           .from(orders)
-          .where(eq(orders.status, status))
+          .where(
+            status === "to_prepare"
+              ? inArray(orders.status, TO_PREPARE_STATUSES)
+              : eq(orders.status, status),
+          )
           .orderBy(desc(orders.createdAt))
           .limit(PAGE_SIZE + 1)
           .offset(offset)
@@ -382,13 +390,13 @@ export default async function AdminOrdersPage({
   const hasNextPage = rowsPlusOne.length > PAGE_SIZE;
   const hasPreviousPage = currentPage > 1;
   const stats = {
-    toPrepare: statusRows.filter(
-      (order) => order.status === "paid" || order.status === "label_to_create",
-    ).length,
+    toPrepare: statusRows.filter((order) => isToPrepareStatus(order.status))
+      .length,
     labelCreated: statusRows.filter((order) => order.status === "label_created").length,
     shipped: statusRows.filter((order) => order.status === "shipped").length,
     readyForPickup: statusRows.filter((order) => order.status === "ready_for_pickup").length,
     pickedUp: statusRows.filter((order) => order.status === "picked_up").length,
+    refunded: statusRows.filter((order) => order.status === "refunded").length,
   };
 
   return (
@@ -450,7 +458,7 @@ export default async function AdminOrdersPage({
 
       <AdminPaymentsCheck />
 
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
         <div className="rounded-xl border border-sky-400/20 bg-sky-500/10 p-4">
           <div className="text-sm text-sky-200">À préparer</div>
           <div className="mt-1 text-3xl font-bold text-white">{stats.toPrepare}</div>
@@ -479,20 +487,27 @@ export default async function AdminOrdersPage({
             {stats.pickedUp}
           </div>
         </div>
+        <div className="rounded-xl border border-red-400/20 bg-red-500/10 p-4">
+          <div className="text-sm text-red-200">Annulées</div>
+          <div className="mt-1 text-3xl font-bold text-white">
+            {stats.refunded}
+          </div>
+        </div>
       </div>
 
       <div className="mb-6 flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-zinc-950/65 p-3">
         {[
           { value: "", label: "Toutes" },
-          { value: "paid", label: "À préparer" },
+          { value: "to_prepare", label: "À préparer" },
           { value: "label_created", label: "Prêtes à déposer" },
           { value: "shipped", label: "Expédiées" },
           { value: "ready_for_pickup", label: "Colis à retirer" },
           { value: "picked_up", label: "Retirées" },
+          { value: "refunded", label: "Annulées" },
         ].map((item) => (
           <Link
             key={item.value || "all"}
-            href={ordersHref(item.value as OrderStatus | "")}
+            href={ordersHref(item.value as OrderFilter | "")}
             className={`rounded-full px-3 py-1.5 text-sm font-medium ${
               status === item.value
                 ? "bg-violet-600 text-white"
@@ -522,7 +537,7 @@ export default async function AdminOrdersPage({
                     <span
                       className={`inline-flex rounded-full border px-2.5 py-1 text-[11px] font-semibold ${statusClass(order.status)}`}
                     >
-                      {STATUS_LABELS[order.status] ?? order.status}
+                      {orderStatusLabel(order.status)}
                     </span>
                   </div>
                   <div className="mt-1 truncate text-xs text-gray-400">
@@ -572,7 +587,7 @@ export default async function AdminOrdersPage({
                   <span
                     className={`mt-2 inline-flex rounded-full border px-3 py-1 text-xs font-semibold ${statusClass(order.status)}`}
                   >
-                    {STATUS_LABELS[order.status] ?? order.status}
+                    {orderStatusLabel(order.status)}
                   </span>
                 </div>
               </div>
@@ -613,6 +628,7 @@ export default async function AdminOrdersPage({
 
               <OrderContentDetails
                 orderId={order.id}
+                orderStatus={order.status}
                 content={orderContents.get(order.id)}
               />
 
@@ -644,11 +660,32 @@ export default async function AdminOrdersPage({
                 </pre>
               )}
 
-              <AdminOrderShippingForm
+              {/* key : le formulaire repart du statut en base après un
+                  changement fait ailleurs (bouton préparation terminée). */}
+              {order.status !== "refunded" ? (
+                <AdminOrderShippingForm
+                  key={order.status}
+                  orderId={order.id}
+                  initialStatus={order.status}
+                  initialExpeditionNumber={order.mondialRelayExpeditionNumber}
+                  initialLabelUrl={order.mondialRelayLabelUrl}
+                />
+              ) : null}
+
+              <AdminOrderRefundButton
                 orderId={order.id}
-                initialStatus={order.status}
-                initialExpeditionNumber={order.mondialRelayExpeditionNumber}
-                initialLabelUrl={order.mondialRelayLabelUrl}
+                refunded={order.status === "refunded"}
+                status={order.status}
+                customerLabel={`${order.customerName ?? "Client"} - ${order.customerEmail ?? "email inconnu"}`}
+                amountLabel={refundAmountLabel(orderContents.get(order.id))}
+                itemCount={orderContents.get(order.id)?.totalQuantity ?? 0}
+                loyaltyEarnedPoints={
+                  orderContents.get(order.id)?.loyaltyEarnedPoints ?? 0
+                }
+                loyaltySpentPoints={
+                  orderContents.get(order.id)?.loyaltySpentPoints ?? 0
+                }
+                hasCustomerEmail={Boolean(order.customerEmail)}
               />
 
               <AdminOrderDeleteButton
