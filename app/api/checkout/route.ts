@@ -30,6 +30,7 @@ import {
   releaseStockReservation,
   reserveStockItems,
 } from "@/lib/stock-reservations";
+import { releaseStaleCheckoutReservationsThrottled } from "@/lib/stale-reservations";
 import { encodeCompactMetadata } from "@/lib/stripe-order-metadata";
 
 type Country = "FR" | "BE" | "LU" | "NL" | "ES" | "PT" | "DE" | "IT" | "AT";
@@ -276,6 +277,11 @@ export async function POST(request: Request) {
         revalidatePublicStockCache();
       }
     }
+
+    // Filet de sécurité (max 1 fois / 10 min), avant la vérification du
+    // stock : dans la requête, pour que l'invalidation du cache soit prise
+    // en compte. Une erreur ne bloque jamais le paiement.
+    await releaseStaleCheckoutReservationsThrottled().catch(() => 0);
 
     if (!body.relay?.code?.trim()) {
       return NextResponse.json(

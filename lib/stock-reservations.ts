@@ -261,28 +261,168 @@ export async function confirmStockReservation(
   return confirmed.length;
 }
 
-export async function releaseStockReservation(reservationId: string) {
+/**
+ * Libère les réservations 'reserved' d'un panier et remet le stock.
+ * Une seule requête : soit tout est libéré, soit rien (un nouvel essai
+ * retrouve donc les lignes si la base a planté).
+ * Avec stripeSessionId, ne touche qu'aux lignes de cette session Stripe.
+ */
+export async function releaseStockReservation(
+  reservationId: string,
+  stripeSessionId?: string,
+): Promise<number> {
   const sql = getReservationSql();
+  const sessionFilter = stripeSessionId ?? null;
 
-  const released = (await sql`
+  const rows = (await sql`
+    WITH released AS (
+      UPDATE stock_reservations
+      SET status = 'released',
+          updated_at = now()
+      WHERE reservation_id = ${reservationId}
+        AND status = 'reserved'
+        AND (${sessionFilter}::text IS NULL OR stripe_session_id = ${sessionFilter})
+      RETURNING card_id, variant, quantity
+    ),
+    restored AS (
+      UPDATE stock_overrides
+      SET stock = stock_overrides.stock + released.quantity,
+          updated_at = now()
+      FROM released
+      WHERE stock_overrides.card_id = released.card_id
+        AND stock_overrides.variant = released.variant
+      RETURNING 1
+    )
+    SELECT count(*)::int AS n FROM released
+  `) as { n: number }[];
+
+  return rows[0]?.n ?? 0;
+}
+
+export type StaleCheckoutReservation = {
+  reservationId: string;
+  stripeSessionId: string | null;
+  hasOrder: boolean;
+  oldestAt: Date;
+  newestAt: Date;
+};
+
+/**
+ * Réservations de paiement ('reserved') plus vieilles que N minutes,
+ * groupées par panier + session Stripe.
+ */
+export async function listStaleCheckoutReservations(
+  olderThanMinutes: number,
+  limit = 25,
+): Promise<StaleCheckoutReservation[]> {
+  const sql = getReservationSql();
+  const rows = (await sql`
+    SELECT
+      r.reservation_id,
+      r.stripe_session_id,
+      EXISTS (
+        SELECT 1 FROM orders o WHERE o.id = r.stripe_session_id
+      ) AS has_order,
+      min(r.updated_at) AS oldest_at,
+      max(r.updated_at) AS newest_at
+    FROM stock_reservations r
+    WHERE r.status = 'reserved'
+      AND r.updated_at < now() - (${olderThanMinutes} || ' minutes')::interval
+    GROUP BY r.reservation_id, r.stripe_session_id
+    ORDER BY min(r.updated_at)
+    LIMIT ${limit}
+  `) as {
+    reservation_id: string;
+    stripe_session_id: string | null;
+    has_order: boolean;
+    oldest_at: string | Date;
+    newest_at: string | Date;
+  }[];
+
+  return rows.map((r) => ({
+    reservationId: r.reservation_id,
+    stripeSessionId: r.stripe_session_id,
+    hasOrder: Boolean(r.has_order),
+    oldestAt: new Date(r.oldest_at),
+    newestAt: new Date(r.newest_at),
+  }));
+}
+
+/**
+ * Libère un groupe de réservations périmées (même panier, même session),
+ * seulement les lignes toujours plus vieilles que N minutes.
+ */
+export async function releaseStaleCheckoutReservation(
+  reservationId: string,
+  stripeSessionId: string | null,
+  olderThanMinutes: number,
+): Promise<number> {
+  const sql = getReservationSql();
+  const rows = (await sql`
+    WITH released AS (
+      UPDATE stock_reservations
+      SET status = 'released',
+          updated_at = now()
+      WHERE reservation_id = ${reservationId}
+        AND status = 'reserved'
+        AND stripe_session_id IS NOT DISTINCT FROM ${stripeSessionId}::text
+        AND updated_at < now() - (${olderThanMinutes} || ' minutes')::interval
+      RETURNING card_id, variant, quantity
+    ),
+    restored AS (
+      UPDATE stock_overrides
+      SET stock = stock_overrides.stock + released.quantity,
+          updated_at = now()
+      FROM released
+      WHERE stock_overrides.card_id = released.card_id
+        AND stock_overrides.variant = released.variant
+      RETURNING 1
+    )
+    SELECT count(*)::int AS n FROM released
+  `) as { n: number }[];
+  return rows[0]?.n ?? 0;
+}
+
+/**
+ * Groupe gardé volontairement (session ouverte, payée sans commande, erreur
+ * Stripe) : on remet updated_at à maintenant pour qu'il ne soit réexaminé
+ * qu'après un nouveau délai et ne bloque pas les groupes plus récents.
+ */
+export async function touchStaleCheckoutReservation(
+  reservationId: string,
+  stripeSessionId: string | null,
+): Promise<number> {
+  const sql = getReservationSql();
+  const rows = (await sql`
     UPDATE stock_reservations
-    SET status = 'released',
+    SET updated_at = now()
+    WHERE reservation_id = ${reservationId}
+      AND status = 'reserved'
+      AND stripe_session_id IS NOT DISTINCT FROM ${stripeSessionId}::text
+    RETURNING card_id
+  `) as { card_id: string }[];
+  return rows.length;
+}
+
+/**
+ * La commande existe déjà (paiement reçu) mais la réservation est restée
+ * 'reserved' : on la passe en 'confirmed' sans toucher au stock.
+ */
+export async function confirmStaleCheckoutReservation(
+  reservationId: string,
+  stripeSessionId: string,
+): Promise<number> {
+  const sql = getReservationSql();
+  const rows = (await sql`
+    UPDATE stock_reservations
+    SET status = 'confirmed',
         updated_at = now()
     WHERE reservation_id = ${reservationId}
       AND status = 'reserved'
-    RETURNING card_id, variant, quantity
-  `) as { card_id: string; variant: string; quantity: number }[];
-
-  for (const r of released) {
-    await sql`
-      UPDATE stock_overrides
-      SET stock = stock_overrides.stock + ${r.quantity},
-          updated_at = now()
-      WHERE card_id = ${r.card_id} AND variant = ${r.variant}
-    `;
-  }
-
-  return released.length;
+      AND stripe_session_id = ${stripeSessionId}
+    RETURNING card_id
+  `) as { card_id: string }[];
+  return rows.length;
 }
 
 export async function attachStockReservationSession(
