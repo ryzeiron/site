@@ -122,14 +122,14 @@ function csvCell(value: string | number) {
   return /[",\r\n;]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-function absoluteUrl(path: string | undefined, siteUrl: string) {
+export function absoluteUrl(path: string | undefined, siteUrl: string) {
   if (!path) return "";
   if (/^https?:\/\//i.test(path)) return path;
   if (path.startsWith("data:")) return "";
   return `${siteUrl}${path.startsWith("/") ? "" : "/"}${encodeURI(path)}`;
 }
 
-function truncate(text: string, max: number) {
+export function truncate(text: string, max: number) {
   return text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
 }
 

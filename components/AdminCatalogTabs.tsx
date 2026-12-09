@@ -8,7 +8,8 @@ type AdminCatalogTabsProps = {
     | "carts"
     | "analytics"
     | "promos"
-    | "whatnot";
+    | "whatnot"
+    | "voggt";
   cardsCount?: number;
   sleevesCount?: number;
   cartsCount?: number;
@@ -105,6 +106,14 @@ export default function AdminCatalogTabs({
           aria-current={active === "whatnot" ? "page" : undefined}
         >
           <span>Export Whatnot</span>
+        </Link>
+
+        <Link
+          href="/admin/voggt"
+          className={tabClass(active === "voggt")}
+          aria-current={active === "voggt" ? "page" : undefined}
+        >
+          <span>Export Voggt</span>
         </Link>
       </div>
     </nav>
