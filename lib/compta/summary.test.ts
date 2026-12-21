@@ -81,3 +81,17 @@ test("empty month has every key at 0 and counts missing fees", () => {
   });
   assert.equal(m.missingStripeFees, 1);
 });
+
+test("order without recorded amount is counted apart, no invented revenue", () => {
+  const s = computeMonthSummary({
+    month: "2026-12",
+    siteOrders: [order({ totalCents: 2000 }), order({ totalCents: null }), order({ totalCents: null, status: "refunded" })],
+    stripeFees: new Map(),
+    sales: [],
+    expenses: [],
+  });
+  assert.equal(s.revenueByChannel.site, 2000);
+  assert.equal(s.siteOrderCount, 1);
+  assert.equal(s.missingAmountCount, 1);
+  assert.equal(s.refundedCount, 1);
+});

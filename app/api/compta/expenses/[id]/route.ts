@@ -20,14 +20,14 @@ type Ctx = { params: Promise<{ id: string }> };
 
 // Modification complete (multipart) ; "removeReceipt=1" retire la photo
 export async function PATCH(request: Request, { params }: Ctx) {
-  if (!(await isAdmin())) return fail("Non autorise.", 401);
+  if (!(await isAdmin())) return fail("Non autorisé.", 401);
   const { id } = await params;
 
   let form: FormData;
   try {
     form = await request.formData();
   } catch {
-    return fail("Requete invalide.");
+    return fail("Requête invalide.");
   }
 
   const parsed = parseExpenseFields((n) => String(form.get(n) ?? ""));
@@ -38,10 +38,10 @@ export async function PATCH(request: Request, { params }: Ctx) {
   const file = form.get("receipt");
   if (file instanceof File && file.size > 0) {
     const format = receiptFormat(file.type, file.name);
-    if (!format) return fail("La photo doit etre au format JPEG, PNG, WebP ou HEIC.");
-    if (file.size > MAX_RECEIPT_BYTES) return fail("La photo ne peut pas depasser 8 Mo.");
+    if (!format) return fail("La photo doit être au format JPEG, PNG, WebP ou HEIC.");
+    if (file.size > MAX_RECEIPT_BYTES) return fail("La photo ne peut pas dépasser 8 Mo.");
     if (!isR2Configured()) {
-      return fail("Le stockage des photos (R2) n'est pas configure. Enregistre sans photo.", 500);
+      return fail("Le stockage des photos (R2) n'est pas configuré. Enregistre sans photo.", 500);
     }
     try {
       patch.receiptUrl = await uploadToR2({
@@ -58,7 +58,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
 
   try {
     const expense = await updateExpense(id, patch);
-    if (!expense) return fail("Depense introuvable.", 404);
+    if (!expense) return fail("Dépense introuvable.", 404);
     return NextResponse.json({ expense });
   } catch (error) {
     if (error instanceof ComptaSetupError) return fail(error.message, 500);
@@ -67,7 +67,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
 }
 
 export async function DELETE(_request: Request, { params }: Ctx) {
-  if (!(await isAdmin())) return fail("Non autorise.", 401);
+  if (!(await isAdmin())) return fail("Non autorisé.", 401);
   const { id } = await params;
   try {
     await deleteExpense(id);

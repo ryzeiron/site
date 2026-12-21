@@ -72,6 +72,12 @@ export default async function ComptaPage({
         </p>
       )}
 
+      {summary.missingAmountCount > 0 && (
+        <p className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-sm text-amber-100">
+          {summary.missingAmountCount} commande{summary.missingAmountCount > 1 ? "s" : ""} sans montant enregistré : vérifie-les dans l&apos;admin
+        </p>
+      )}
+
       <div className="grid gap-4 md:grid-cols-2">
         <Breakdown
           title="Chiffre d'affaires par canal"

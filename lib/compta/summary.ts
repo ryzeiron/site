@@ -13,6 +13,7 @@ export type MonthSummary = {
   profitCents: number;
   siteOrderCount: number;
   refundedCount: number;
+  missingAmountCount: number;
   missingStripeFees: number;
 };
 
@@ -28,12 +29,18 @@ export function computeMonthSummary(input: {
   let feesCents = 0;
   let siteOrderCount = 0;
   let refundedCount = 0;
+  let missingAmountCount = 0;
   let missingStripeFees = 0;
 
   for (const o of input.siteOrders) {
     // Commande remboursee : ni chiffre d'affaires ni frais
     if (o.status === "refunded") {
       refundedCount++;
+      continue;
+    }
+    // Pas de montant enregistre : on ne l'invente pas
+    if (o.totalCents === null) {
+      missingAmountCount++;
       continue;
     }
     siteOrderCount++;
@@ -60,6 +67,7 @@ export function computeMonthSummary(input: {
     profitCents: revenueCents - feesCents - expensesCents,
     siteOrderCount,
     refundedCount,
+    missingAmountCount,
     missingStripeFees,
   };
 }

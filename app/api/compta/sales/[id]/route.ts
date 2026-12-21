@@ -10,7 +10,7 @@ function fail(error: string, status = 400) {
 }
 
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
-  if (!(await isAdmin())) return fail("Non autorise.", 401);
+  if (!(await isAdmin())) return fail("Non autorisé.", 401);
   const { id } = await params;
   try {
     await deleteSale(id);

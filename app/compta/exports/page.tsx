@@ -45,8 +45,10 @@ export default async function ExportsPage({
   ];
 
   let monthly: MonthlyRevenue[];
+  let missingAmounts = 0;
   try {
     const [orders, sales] = await Promise.all([listSiteOrdersBetween(de, a), listSalesBetween(de, a)]);
+    missingAmounts = orders.filter((o) => o.status !== "refunded" && o.totalCents === null).length;
     monthly = monthlyRevenue(buildRecettesEntries(orders, sales), de, a);
   } catch (error) {
     if (error instanceof ComptaSetupError) return <SetupNotice />;
@@ -101,15 +103,22 @@ export default async function ExportsPage({
           >
             Voir
           </button>
+          <button
+            type="submit"
+            formAction="/api/compta/export"
+            className="rounded-full bg-fuchsia-600 px-5 py-2 text-sm font-bold text-white hover:bg-fuchsia-500"
+          >
+            Télécharger le CSV
+          </button>
         </form>
-        <a
-          href={`/api/compta/export?type=${type}&de=${de}&a=${a}`}
-          className="inline-block rounded-full bg-fuchsia-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-fuchsia-500"
-        >
-          Télécharger le CSV
-        </a>
         <p className="text-xs text-violet-200/70">Période : {monthLabel(de)} → {monthLabel(a)} (24 mois maximum).</p>
       </section>
+
+      {missingAmounts > 0 && (
+        <p className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-sm text-amber-100">
+          {missingAmounts} commande{missingAmounts > 1 ? "s" : ""} sans montant enregistré : vérifie-les dans l&apos;admin
+        </p>
+      )}
 
       <section className="space-y-2">
         <h2 className="text-sm font-bold text-fuchsia-200">Aperçu URSSAF : chiffre d'affaires encaissé</h2>

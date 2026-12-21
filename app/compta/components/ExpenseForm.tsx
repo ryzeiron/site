@@ -15,17 +15,21 @@ const FALLBACK_MAX_BYTES = 4 * 1024 * 1024;
 async function prepareReceipt(file: File): Promise<File | null> {
   try {
     const bitmap = await createImageBitmap(file);
-    const { width, height } = fitWithin(bitmap.width, bitmap.height, MAX_SIDE);
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("canvas");
-    ctx.drawImage(bitmap, 0, 0, width, height);
-    bitmap.close?.();
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.8),
-    );
+    let blob: Blob | null;
+    try {
+      const { width, height } = fitWithin(bitmap.width, bitmap.height, MAX_SIDE);
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("canvas");
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/jpeg", 0.8),
+      );
+    } finally {
+      bitmap.close?.();
+    }
     if (!blob) throw new Error("encode");
     return new File([blob], "receipt.jpg", { type: "image/jpeg" });
   } catch {

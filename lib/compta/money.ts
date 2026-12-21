@@ -11,10 +11,10 @@ export function parseAmountInput(value: string): ParsedAmount {
   }
   const cents = Math.round(Number(s) * 100);
   if (!Number.isFinite(cents) || cents <= 0) {
-    return { ok: false, error: "Le montant doit etre superieur a 0." };
+    return { ok: false, error: "Le montant doit être supérieur à 0." };
   }
   if (cents > MAX_CENTS) {
-    return { ok: false, error: "Le montant ne peut pas depasser 1 000 000 €." };
+    return { ok: false, error: "Le montant ne peut pas dépasser 1 000 000 €." };
   }
   return { ok: true, cents };
 }

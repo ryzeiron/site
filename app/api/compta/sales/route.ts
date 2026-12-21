@@ -12,12 +12,12 @@ function fail(error: string, status = 400) {
 
 // Saisie manuelle d'une vente de live
 export async function POST(request: Request) {
-  if (!(await isAdmin())) return fail("Non autorise.", 401);
+  if (!(await isAdmin())) return fail("Non autorisé.", 401);
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
   } catch {
-    return fail("Requete invalide.");
+    return fail("Requête invalide.");
   }
   const parsed = parseSaleFields((n) => String(body?.[n] ?? ""));
   if (!parsed.ok) return fail(parsed.error);

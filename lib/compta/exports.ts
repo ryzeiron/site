@@ -44,17 +44,17 @@ function parisDate(d: Date): string {
   }).format(d);
 }
 
-// Commandes du site (hors remboursees) + ventes de live, triees par date
+// Commandes du site (hors remboursees et sans montant) + ventes de live, triees par date
 export function buildRecettesEntries(orders: SiteOrderRow[], sales: SaleRow[]): RecetteEntry[] {
   const fromOrders: RecetteEntry[] = orders
-    .filter((o) => o.status !== "refunded")
+    .filter((o) => o.status !== "refunded" && o.totalCents !== null)
     .map((o) => ({
       date: parisDate(o.createdAt),
       reference: o.orderId,
       client: o.customerName || o.customerEmail || "",
       channel: "site",
       paymentMethod: "Carte (Stripe)",
-      amountCents: o.totalCents,
+      amountCents: o.totalCents ?? 0,
     }));
   const fromSales: RecetteEntry[] = sales.map((s) => ({
     date: s.date,

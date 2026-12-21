@@ -33,12 +33,12 @@ export function parseExpenseFields(get: (name: string) => string): ExpenseFields
   const supplier = get("supplier").trim();
   if (!supplier) return { ok: false, error: "Le fournisseur est obligatoire." };
   if (supplier.length > 120) {
-    return { ok: false, error: "Le fournisseur ne peut pas depasser 120 caracteres." };
+    return { ok: false, error: "Le fournisseur ne peut pas dépasser 120 caractères." };
   }
 
   const category = get("category").trim();
   if (!EXPENSE_CATEGORIES.some((c) => c.key === category)) {
-    return { ok: false, error: "Categorie invalide." };
+    return { ok: false, error: "Catégorie invalide." };
   }
 
   const amount = parseAmountInput(get("amount"));
@@ -51,7 +51,7 @@ export function parseExpenseFields(get: (name: string) => string): ExpenseFields
 
   const note = get("note").trim();
   if (note.length > 500) {
-    return { ok: false, error: "La note ne peut pas depasser 500 caracteres." };
+    return { ok: false, error: "La note ne peut pas dépasser 500 caractères." };
   }
 
   return {

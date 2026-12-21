@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { isAdmin } from "@/lib/admin/auth";
-import { ensureRecurringExpenses, listExpenses } from "@/lib/compta/db";
+import { ensureRecurringExpenses, listExpenses, listSuppliers } from "@/lib/compta/db";
 import { ComptaSetupError } from "@/lib/compta/errors";
 import { categoryLabel } from "@/lib/compta/categories";
 import { formatCents } from "@/lib/compta/money";
@@ -24,18 +24,16 @@ export default async function AchatsPage({
   const month = resolveMonth((await searchParams).mois);
 
   let expenses: ExpenseRow[];
+  let suppliers: string[];
   try {
     await ensureRecurringExpenses(month);
-    expenses = await listExpenses(month);
+    [expenses, suppliers] = await Promise.all([listExpenses(month), listSuppliers(100)]);
   } catch (error) {
     if (error instanceof ComptaSetupError) return <SetupNotice />;
     throw error;
   }
 
   const total = expenses.reduce((sum, e) => sum + e.amountCents, 0);
-  const suppliers = [...new Set(expenses.map((e) => e.supplier))].sort((a, b) =>
-    a.localeCompare(b, "fr"),
-  );
 
   return (
     <div className="space-y-6">

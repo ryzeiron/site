@@ -17,13 +17,13 @@ function fail(error: string, status = 400) {
 }
 
 export async function POST(request: Request) {
-  if (!(await isAdmin())) return fail("Non autorise.", 401);
+  if (!(await isAdmin())) return fail("Non autorisé.", 401);
 
   let form: FormData;
   try {
     form = await request.formData();
   } catch {
-    return fail("Requete invalide.");
+    return fail("Requête invalide.");
   }
 
   const parsed = parseExpenseFields((n) => String(form.get(n) ?? ""));
@@ -33,10 +33,10 @@ export async function POST(request: Request) {
   const file = form.get("receipt");
   if (file instanceof File && file.size > 0) {
     const format = receiptFormat(file.type, file.name);
-    if (!format) return fail("La photo doit etre au format JPEG, PNG, WebP ou HEIC.");
-    if (file.size > MAX_RECEIPT_BYTES) return fail("La photo ne peut pas depasser 8 Mo.");
+    if (!format) return fail("La photo doit être au format JPEG, PNG, WebP ou HEIC.");
+    if (file.size > MAX_RECEIPT_BYTES) return fail("La photo ne peut pas dépasser 8 Mo.");
     if (!isR2Configured()) {
-      return fail("Le stockage des photos (R2) n'est pas configure. Enregistre sans photo.", 500);
+      return fail("Le stockage des photos (R2) n'est pas configuré. Enregistre sans photo.", 500);
     }
     try {
       receiptUrl = await uploadToR2({

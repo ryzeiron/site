@@ -74,3 +74,9 @@ test("CSV met entre guillemets une valeur avec retour a la ligne", () => {
   ]);
   assert.ok(csv.includes('R;"Jean\nDupont";Site'));
 });
+
+test("recettes entries skip orders without recorded amount", () => {
+  const entries = buildRecettesEntries([order({}), order({ orderId: "o3", totalCents: null })], []);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].reference, "o1");
+});
