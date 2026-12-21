@@ -240,6 +240,7 @@ export default async function AdminDashboardPage() {
         <AdminLink href="/admin/clients">Clients</AdminLink>
         <AdminLink href="/admin/avis">Avis</AdminLink>
         <AdminLink href="/admin/tickets">Tickets</AdminLink>
+        <AdminLink href="/compta">Ouvrir PokeDel Compta</AdminLink>
       </div>
 
       <section className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

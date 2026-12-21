@@ -1,17 +1,18 @@
 import type { Metadata } from "next";
 import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
+import SiteBackground from "@/components/SiteBackground";
+import ShopChrome from "@/components/ShopChrome";
 import ContactBanner from "@/components/ContactBanner";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import FreeShippingBanner from "@/components/FreeShippingBanner";
-import SiteBackground from "@/components/SiteBackground";
 import SplashIntro from "@/components/SplashIntro";
 import BackButton from "@/components/BackButton";
 import ScrollToTop from "@/components/ScrollToTop";
-import SessionProviderWrapper from "@/components/SessionProviderWrapper";
 import GlobalSearchBar from "@/components/GlobalSearchBar";
 import PresenceHeartbeat from "@/components/PresenceHeartbeat";
+import SessionProviderWrapper from "@/components/SessionProviderWrapper";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://www.pokedel62.fr"),
@@ -58,20 +59,27 @@ export default function RootLayout({
       <body className="min-h-screen flex flex-col">
         <SessionProviderWrapper>
           <SiteBackground />
-          <SplashIntro />
-          <Header />
-          <FreeShippingBanner />
-          <ContactBanner />
-          <GlobalSearchBar />
-          <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-8">
-            <div className="mb-4">
-              <BackButton />
-            </div>
+          <ShopChrome
+            top={
+              <>
+                <SplashIntro />
+                <Header />
+                <FreeShippingBanner />
+                <ContactBanner />
+                <GlobalSearchBar />
+              </>
+            }
+            back={<BackButton />}
+            bottom={
+              <>
+                <Footer />
+                <ScrollToTop />
+                <PresenceHeartbeat />
+              </>
+            }
+          >
             {children}
-          </main>
-          <Footer />
-          <ScrollToTop />
-          <PresenceHeartbeat />
+          </ShopChrome>
         </SessionProviderWrapper>
         <Analytics />
       </body>

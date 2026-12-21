@@ -23,7 +23,10 @@ export default function AdminLoginPage() {
       if (!res.ok) {
         throw new Error(data.error ?? "Erreur");
       }
-      router.push("/admin");
+      const next = new URLSearchParams(window.location.search).get("next");
+      const safe =
+        next && /^\/(compta|admin)(\/|$|\?)/.test(next) ? next : "/admin";
+      router.push(safe);
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erreur inconnue.");
