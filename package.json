@@ -18,7 +18,8 @@
     "fetch:30ans": "node scripts/fetch-30ans-images.mjs",
     "export:emails": "node scripts/export-emails.mjs",
     "db:push": "drizzle-kit push",
-    "db:studio": "drizzle-kit studio"
+    "db:studio": "drizzle-kit studio",
+    "test": "node --import tsx --test \"lib/compta/**/*.test.ts\""
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1107.0",
@@ -44,6 +45,7 @@
     "drizzle-kit": "^0.31.10",
     "postcss": "8.5.1",
     "tailwindcss": "3.4.17",
+    "tsx": "4.21.0",
     "typescript": "5.7.3"
   }
 }
