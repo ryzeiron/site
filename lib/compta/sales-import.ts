@@ -64,12 +64,14 @@ export function parseSaleDate(value: string): string | null {
 }
 
 // "12,50 €", "1.234,56", "$ 3" -> centimes ; null si illisible. allowZero pour les frais
-function parseMoney(value: string, allowZero: boolean): number | null {
+// "ambigu" : un seul separateur suivi de 3 chiffres ("1,234") => on ne devine pas
+function parseMoney(value: string, allowZero: boolean): number | null | "ambigu" {
   let s = value.replace(/[\s\u00a0\u202f€$£]|eur|usd/gi, "");
   if (s.includes(",") && s.includes(".")) {
     const decimalComma = s.lastIndexOf(",") > s.lastIndexOf(".");
     s = decimalComma ? s.replace(/\./g, "") : s.replace(/,/g, "");
   }
+  if (/^\d{1,3}[.,]\d{3}$/.test(s)) return "ambigu";
   if (allowZero && /^0+([.,]0*)?$/.test(s)) return 0;
   const r = parseAmountInput(s);
   return r.ok ? r.cents : null;
@@ -88,7 +90,7 @@ export function mapSalesRows(
   rows: string[][],
   channel: Exclude<SalesChannel, "site">,
   options: { defaultDate?: string } = {},
-): { sales: ImportedSale[]; ignored: IgnoredLine[] } {
+): { sales: ImportedSale[]; ignored: IgnoredLine[]; hasDateColumn: boolean } {
   const sales: ImportedSale[] = [];
   const ignored: IgnoredLine[] = [];
 
@@ -104,7 +106,7 @@ export function mapSalesRows(
     }
   }
   if (headerAt < 0) {
-    return { sales, ignored: [{ line: 1, reason: "Colonne du montant introuvable" }] };
+    return { sales, ignored: [{ line: 1, reason: "Colonne du montant introuvable" }], hasDateColumn: false };
   }
 
   const dateCol = findColumn(headers, DATE);
@@ -130,6 +132,10 @@ export function mapSalesRows(
       continue;
     }
     const gross = parseMoney(cells[amountCol] ?? "", false);
+    if (gross === "ambigu") {
+      ignored.push({ line, reason: "Montant ambigu" });
+      continue;
+    }
     if (gross === null) {
       ignored.push({ line, reason: "Montant illisible" });
       continue;
@@ -137,6 +143,10 @@ export function mapSalesRows(
     let fees = 0;
     if (feesCol >= 0 && (cells[feesCol] ?? "").trim() !== "") {
       const f = parseMoney(cells[feesCol], true);
+      if (f === "ambigu") {
+        ignored.push({ line, reason: "Frais ambigus" });
+        continue;
+      }
       if (f === null) {
         ignored.push({ line, reason: "Frais illisibles" });
         continue;
@@ -158,7 +168,7 @@ export function mapSalesRows(
     const base = orderId
       ? `${channel}:order:${orderId}:${label}`
       : `${channel}:${createHash("sha256")
-          .update(cells.map((c) => norm(c)).join("|"))
+          .update((dateCol < 0 ? `${date}|` : "") + cells.map((c) => norm(c)).join("|"))
           .digest("hex")}`;
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
@@ -170,7 +180,7 @@ export function mapSalesRows(
       importKey: n === 1 ? base : `${base}#${n}`,
     });
   }
-  return { sales, ignored };
+  return { sales, ignored, hasDateColumn: dateCol >= 0 };
 }
 
 export type ParsedSaleFields =
@@ -193,6 +203,7 @@ export function parseSaleFields(get: (name: string) => string): ParsedSaleFields
   let feesCents = 0;
   if (get("fees").trim() !== "") {
     const fees = parseMoney(get("fees"), true);
+    if (fees === "ambigu") return { ok: false, error: "Frais ambigus : écris les centimes, par exemple 1,20." };
     if (fees === null) return { ok: false, error: "Frais invalides : saisis un nombre, par exemple 1,20." };
     feesCents = fees;
   }

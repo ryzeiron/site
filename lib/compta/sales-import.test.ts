@@ -36,3 +36,27 @@ test("manual sale: fees optional, bad inputs rejected", () => {
   const bad = parseSaleFields((n) => ({ date: "2026-12-05", channel: "site", label: "x", gross: "1", fees: "" })[n] ?? "");
   assert.equal(bad.ok, false);
 });
+
+test("dateless lines: default date is part of the key", () => {
+  const rows = [["Title", "Total"], ["Card", "3"]];
+  const a = mapSalesRows(rows, "whatnot", { defaultDate: "2026-12-01" }).sales[0].importKey;
+  const b = mapSalesRows(rows, "whatnot", { defaultDate: "2026-12-08" }).sales[0].importKey;
+  const a2 = mapSalesRows(rows, "whatnot", { defaultDate: "2026-12-01" }).sales[0].importKey;
+  assert.notEqual(a, b);
+  assert.equal(a, a2);
+});
+test("file with date column ignores default date in key", () => {
+  const rows = [["Date", "Total"], ["2026-12-05", "3"]];
+  const a = mapSalesRows(rows, "whatnot", { defaultDate: "2026-12-01" });
+  const b = mapSalesRows(rows, "whatnot", { defaultDate: "2026-12-08" });
+  assert.equal(a.sales[0].importKey, b.sales[0].importKey);
+  assert.equal(a.hasDateColumn, true);
+});
+test("hasDateColumn false without date column", () => {
+  assert.equal(mapSalesRows([["Title", "Total"], ["Card", "3"]], "whatnot", { defaultDate: "2026-12-01" }).hasDateColumn, false);
+});
+test("ambiguous lone separator + 3 digits is ignored", () => {
+  const r = mapSalesRows([["Title", "Total"], ["A", "1,234"], ["B", "1.234"], ["C", "€1,234"], ["D", "12,50"], ["E", "1 234,56"], ["F", "1,234.56"], ["G", "1.234,56"]], "whatnot");
+  assert.deepEqual(r.sales.map((s) => [s.label, s.grossCents]), [["D", 1250], ["E", 123456], ["F", 123456], ["G", 123456]]);
+  assert.deepEqual(r.ignored.map((i) => i.reason), ["Montant ambigu", "Montant ambigu", "Montant ambigu"]);
+});

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/admin/auth";
 import { insertImportedSales } from "@/lib/compta/db";
 import { ComptaSetupError } from "@/lib/compta/errors";
-import { mapSalesRows } from "@/lib/compta/sales-import";
+import { mapSalesRows, parseSaleDate } from "@/lib/compta/sales-import";
 import { decodeSalesFile, isSpreadsheetBinary, MAX_SALES_FILE_BYTES, parseCsv } from "@/lib/whatnot-sales";
 
 export const runtime = "nodejs";
@@ -15,13 +15,13 @@ function fail(error: string, status = 400) {
 
 // action=preview : apercu sans ecriture ; action=apply : insertion (les lignes deja importees sont ignorees)
 export async function POST(request: Request) {
-  if (!(await isAdmin())) return fail("Non autorise.", 401);
+  if (!(await isAdmin())) return fail("Non autorisé.", 401);
 
   let form: FormData;
   try {
     form = await request.formData();
   } catch {
-    return fail("Requete invalide.");
+    return fail("Requête invalide.");
   }
   const action = form.get("action");
   const channel = form.get("channel");
@@ -41,15 +41,22 @@ export async function POST(request: Request) {
   if (rows.length > MAX_ROWS + 1) return fail(`Fichier trop long (${MAX_ROWS} lignes maximum).`);
 
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
-  const defaultDate = String(form.get("defaultDate") ?? "");
-  const { sales, ignored } = mapSalesRows(rows, channel, {
-    defaultDate: /^\d{4}-\d{2}-\d{2}$/.test(defaultDate) ? defaultDate : today,
-  });
+  const rawDate = String(form.get("defaultDate") ?? "").trim();
+  let defaultDate = today;
+  if (rawDate !== "") {
+    // vraie date calendaire AAAA-MM-JJ uniquement
+    const parsed = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? parseSaleDate(rawDate) : null;
+    if (!parsed) return fail("Date des ventes invalide.");
+    defaultDate = parsed;
+  }
+  const { sales, ignored, hasDateColumn } = mapSalesRows(rows, channel, { defaultDate });
 
   if (action === "preview") {
     return NextResponse.json({
       sales,
       ignored,
+      hasDateColumn,
+      defaultDate,
       totals: {
         count: sales.length,
         grossCents: sales.reduce((s, x) => s + x.grossCents, 0),

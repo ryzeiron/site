@@ -14,8 +14,14 @@ const SHOWN = 100;
 type Preview = {
   sales: ImportedSale[];
   ignored: IgnoredLine[];
+  hasDateColumn: boolean;
+  defaultDate: string;
   totals: { count: number; grossCents: number; feesCents: number };
 };
+
+function todayParis(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
+}
 
 function frDate(iso: string): string {
   return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
@@ -100,6 +106,17 @@ export default function SalesImport() {
           Fichier CSV (5 Mo max)
           <input type="file" name="file" accept=".csv,text/csv,text/plain" className={field} onChange={() => setPreview(null)} />
         </label>
+        <label className={label}>
+          Date des ventes (si le fichier n&apos;en a pas)
+          <input
+            type="date"
+            name="defaultDate"
+            required
+            defaultValue={todayParis()}
+            className={field}
+            onChange={() => setPreview(null)}
+          />
+        </label>
         <div className="sm:col-span-2">
           <button
             type="submit"
@@ -125,6 +142,11 @@ export default function SalesImport() {
             <span className="tabular-nums">{formatCents(preview.totals.grossCents)}</span> · frais{" "}
             <span className="tabular-nums">{formatCents(preview.totals.feesCents)}</span>
           </p>
+          {!preview.hasDateColumn && (
+            <p className="rounded-lg bg-amber-500/10 p-2 text-xs text-amber-100">
+              Le fichier n&apos;a pas de colonne date : les ventes sont datées du {frDate(preview.defaultDate)}
+            </p>
+          )}
           {preview.sales.length > 0 && (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
