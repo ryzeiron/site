@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, gte, inArray, lt } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import {
   comptaExpenses,
@@ -12,8 +12,8 @@ import {
 import type { ExpenseCategory } from "./categories";
 import { ComptaSetupError, isMissingTableError } from "./errors";
 import { eurosToCents } from "./money";
-import { monthRange, shiftMonth } from "./periods";
-import { planRecurringExpenses } from "./recurring";
+import { monthKey, monthRange, shiftMonth } from "./periods";
+import { nextGeneratedThrough, planRecurringExpenses } from "./recurring";
 import type {
   ExpenseInput,
   ExpenseRow,
@@ -126,7 +126,8 @@ export function createRecurring(input: RecurringInput): Promise<RecurringRow> {
   return run(async () => {
     const [row] = await getDb()
       .insert(comptaRecurring)
-      .values({ ...input, id: crypto.randomUUID() })
+      // le mois de debut lui-meme doit etre genere
+      .values({ ...input, id: crypto.randomUUID(), generatedThrough: shiftMonth(input.startMonth, -1) })
       .returning();
     return toRecurring(row);
   });
@@ -137,9 +138,12 @@ export function updateRecurring(
   patch: Partial<RecurringInput>,
 ): Promise<RecurringRow | null> {
   return run(async () => {
+    const [prev] = await getDb().select().from(comptaRecurring).where(eq(comptaRecurring.id, id));
+    if (!prev) return null;
+    const generatedThrough = nextGeneratedThrough(prev, patch, monthKey(new Date()));
     const [row] = await getDb()
       .update(comptaRecurring)
-      .set(patch)
+      .set(generatedThrough === undefined ? patch : { ...patch, generatedThrough })
       .where(eq(comptaRecurring.id, id))
       .returning();
     return row ? toRecurring(row) : null;
@@ -176,10 +180,34 @@ export function insertRecurringExpenses(rows: RecurringExpenseInsert[]): Promise
   });
 }
 
-// Cree les depenses recurrentes manquantes jusqu'a upToMonth (idempotent)
+// Cree les depenses recurrentes manquantes jusqu'a min(upToMonth, mois courant Paris).
+// generated_through avance : une depense supprimee ne revient pas.
 export async function ensureRecurringExpenses(upToMonth: string): Promise<number> {
-  const plan = planRecurringExpenses(await listRecurring(), upToMonth);
-  return insertRecurringExpenses(plan);
+  const plan = planRecurringExpenses(await listRecurring(), upToMonth, monthKey(new Date()));
+  const count = await insertRecurringExpenses(plan.inserts);
+  if (plan.advances.length > 0) {
+    await run(async () => {
+      for (const a of plan.advances) {
+        await getDb()
+          .update(comptaRecurring)
+          .set({ generatedThrough: a.generatedThrough })
+          .where(eq(comptaRecurring.id, a.id));
+      }
+    });
+  }
+  return count;
+}
+
+// Fournisseurs distincts (tous mois), pour les suggestions
+export function listSuppliers(limit = 100): Promise<string[]> {
+  return run(async () => {
+    const rows = await getDb()
+      .selectDistinct({ supplier: comptaExpenses.supplier })
+      .from(comptaExpenses)
+      .orderBy(asc(comptaExpenses.supplier))
+      .limit(limit);
+    return rows.map((r) => r.supplier);
+  });
 }
 
 // --- Ventes hors site ---
@@ -234,32 +262,35 @@ export function insertImportedSales(
 
 // --- Commandes du site (lecture seule des tables de la boutique) ---
 
-// Filtre sur order_analytics.created_at (instants du mois Paris).
+// Part de orders (LEFT JOIN order_analytics) : une commande sans ligne
+// d'analytics reste visible (totalCents null). Date = analytics.created_at sinon orders.created_at.
 // from/to : mois "YYYY-MM" inclusifs. Ne leve pas ComptaSetupError pour les
 // tables de la boutique : elles existent deja.
 export async function listSiteOrdersBetween(from: string, to: string): Promise<SiteOrderRow[]> {
   const start = monthRange(from).start;
   const end = monthRange(to).end;
+  const at = sql`coalesce(${orderAnalytics.createdAt}, ${orders.createdAt})`;
   const rows = await getDb()
     .select({
       orderId: orders.id,
       stripeSessionId: orders.stripeSessionId,
-      createdAt: orderAnalytics.createdAt,
+      // ISO UTC explicite : independant du format de date du driver
+      createdAt: sql<string>`to_char(${at} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
       total: orderAnalytics.amountTotalEuros,
       shipping: orderAnalytics.shippingTotalEuros,
       status: orders.status,
       customerName: orders.customerName,
       customerEmail: orders.customerEmail,
     })
-    .from(orderAnalytics)
-    .innerJoin(orders, eq(orders.id, orderAnalytics.orderId))
-    .where(and(gte(orderAnalytics.createdAt, start), lt(orderAnalytics.createdAt, end)))
-    .orderBy(asc(orderAnalytics.createdAt));
+    .from(orders)
+    .leftJoin(orderAnalytics, eq(orders.id, orderAnalytics.orderId))
+    .where(and(gte(at, start.toISOString()), lt(at, end.toISOString())))
+    .orderBy(asc(at));
   return rows.map((r) => ({
     orderId: r.orderId,
     stripeSessionId: r.stripeSessionId,
-    createdAt: r.createdAt,
-    totalCents: eurosToCents(r.total),
+    createdAt: new Date(r.createdAt),
+    totalCents: r.total == null ? null : eurosToCents(r.total),
     shippingCents: eurosToCents(r.shipping),
     status: r.status,
     customerName: r.customerName,

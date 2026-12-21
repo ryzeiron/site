@@ -11,7 +11,7 @@ function fail(error: string, status = 400) {
 }
 
 export async function GET() {
-  if (!(await isAdmin())) return fail("Non autorise.", 401);
+  if (!(await isAdmin())) return fail("Non autorisé.", 401);
   try {
     return NextResponse.json({ recurring: await listRecurring() });
   } catch (error) {
@@ -21,7 +21,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  if (!(await isAdmin())) return fail("Non autorise.", 401);
+  if (!(await isAdmin())) return fail("Non autorisé.", 401);
 
   let body: Record<string, unknown>;
   try {

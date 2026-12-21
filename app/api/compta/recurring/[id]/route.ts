@@ -14,7 +14,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 // Corps JSON : tous les champs, ou seulement { active } pour activer/desactiver
 export async function PATCH(request: Request, { params }: Ctx) {
-  if (!(await isAdmin())) return fail("Non autorise.", 401);
+  if (!(await isAdmin())) return fail("Non autorisé.", 401);
   const { id } = await params;
 
   let body: Record<string, unknown>;
@@ -46,7 +46,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
 
 // Les dépenses déjà générées sont conservées
 export async function DELETE(_request: Request, { params }: Ctx) {
-  if (!(await isAdmin())) return fail("Non autorise.", 401);
+  if (!(await isAdmin())) return fail("Non autorisé.", 401);
   const { id } = await params;
   try {
     await deleteRecurring(id);

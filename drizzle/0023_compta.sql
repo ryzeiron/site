@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS "compta_recurring" (
   "day_of_month" integer DEFAULT 1 NOT NULL,
   "active" boolean DEFAULT true NOT NULL,
   "start_month" text NOT NULL,
+  "generated_through" text,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 

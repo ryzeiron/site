@@ -395,6 +395,7 @@ export const comptaRecurring = pgTable("compta_recurring", {
   dayOfMonth: integer("day_of_month").notNull().default(1),
   active: boolean("active").notNull().default(true),
   startMonth: text("start_month").notNull(),
+  generatedThrough: text("generated_through"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

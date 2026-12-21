@@ -130,6 +130,9 @@ export default function RecurringForm({ recurring }: { recurring?: RecurringRow 
           defaultValue={recurring?.startMonth ?? monthKey(new Date())}
           className={field}
         />
+        <span className="block text-[11px] font-normal text-violet-200/60">
+          Les mois passés depuis cette date seront ajoutés aux dépenses.
+        </span>
       </label>
       <label className="flex items-center gap-2 text-xs text-violet-200/80 sm:col-span-2">
         <input type="checkbox" name="active" defaultChecked={recurring?.active ?? true} />

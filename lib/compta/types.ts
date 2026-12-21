@@ -26,9 +26,10 @@ export type RecurringRow = {
   dayOfMonth: number;
   active: boolean;
   startMonth: string; // YYYY-MM
+  generatedThrough: string | null; // YYYY-MM, dernier mois deja genere
   createdAt: Date;
 };
-export type RecurringInput = Omit<RecurringRow, "id" | "createdAt">;
+export type RecurringInput = Omit<RecurringRow, "id" | "createdAt" | "generatedThrough">;
 
 export type SaleRow = {
   id: string;
@@ -46,7 +47,7 @@ export type SiteOrderRow = {
   orderId: string;
   stripeSessionId: string;
   createdAt: Date;
-  totalCents: number;
+  totalCents: number | null; // null : pas de ligne order_analytics
   shippingCents: number;
   status: string;
   customerName: string | null;
