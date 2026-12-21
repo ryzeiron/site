@@ -1,0 +1,80 @@
+import { redirect } from "next/navigation";
+import { isAdmin } from "@/lib/admin/auth";
+import { listSales } from "@/lib/compta/db";
+import { ComptaSetupError } from "@/lib/compta/errors";
+import { channelLabel } from "@/lib/compta/categories";
+import { formatCents } from "@/lib/compta/money";
+import type { SaleRow } from "@/lib/compta/types";
+import DeleteSaleButton from "../components/DeleteSaleButton";
+import MonthPicker, { monthLabel, resolveMonth } from "../components/MonthPicker";
+import SaleForm from "../components/SaleForm";
+import SalesImport from "../components/SalesImport";
+import SetupNotice from "../components/SetupNotice";
+
+export const dynamic = "force-dynamic";
+
+function frDate(iso: string): string {
+  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+}
+
+export default async function VentesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ mois?: string | string[] }>;
+}) {
+  if (!(await isAdmin())) redirect("/admin/login?next=/compta/ventes");
+  const month = resolveMonth((await searchParams).mois);
+
+  let sales: SaleRow[];
+  try {
+    sales = await listSales(month);
+  } catch (error) {
+    if (error instanceof ComptaSetupError) return <SetupNotice />;
+    throw error;
+  }
+
+  const gross = sales.reduce((s, x) => s + x.grossCents, 0);
+  const fees = sales.reduce((s, x) => s + x.feesCents, 0);
+
+  return (
+    <div className="space-y-6">
+      <header className="space-y-3">
+        <h1 className="text-2xl font-black capitalize">Ventes de {monthLabel(month)}</h1>
+        <MonthPicker month={month} basePath="/compta/ventes" />
+      </header>
+
+      <section className="rounded-2xl border border-white/10 bg-white/5 p-4">
+        <h2 className="mb-3 text-sm font-bold text-fuchsia-200">Nouvelle vente de live</h2>
+        <SaleForm />
+      </section>
+
+      <section className="rounded-2xl border border-white/10 bg-white/5 p-4">
+        <h2 className="mb-3 text-sm font-bold text-fuchsia-200">Importer un fichier de ventes</h2>
+        <SalesImport />
+      </section>
+
+      <section className="space-y-3">
+        <p className="text-sm font-semibold">
+          Brut : <span className="tabular-nums">{formatCents(gross)}</span> · Frais :{" "}
+          <span className="tabular-nums">{formatCents(fees)}</span>
+        </p>
+        {sales.length === 0 && <p className="text-sm text-white/60">Aucune vente de live ce mois-ci.</p>}
+        <ul className="space-y-2">
+          {sales.map((s) => (
+            <li key={s.id} className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-3">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-semibold">{s.label}</span>
+                <span className="block truncate text-xs text-violet-200/70">
+                  {frDate(s.date)} · {channelLabel(s.channel)}
+                  {s.feesCents > 0 && ` · frais ${formatCents(s.feesCents)}`}
+                </span>
+              </span>
+              <span className="font-bold tabular-nums">{formatCents(s.grossCents)}</span>
+              <DeleteSaleButton id={s.id} />
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
