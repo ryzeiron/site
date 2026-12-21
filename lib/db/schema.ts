@@ -1,5 +1,7 @@
 import {
   boolean,
+  date,
+  index,
   integer,
   jsonb,
   numeric,
@@ -7,6 +9,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 export const users = pgTable("users", {
@@ -357,4 +360,61 @@ export const whatnotSaleImports = pgTable("whatnot_sale_imports", {
   variant: text("variant").notNull(),
   quantity: integer("quantity").notNull(),
   importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// --- Compta (migration drizzle/0023_compta.sql) ---
+
+export const comptaExpenses = pgTable(
+  "compta_expenses",
+  {
+    id: text("id").primaryKey(),
+    date: date("date", { mode: "string" }).notNull(),
+    supplier: text("supplier").notNull(),
+    category: text("category").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    paymentMethod: text("payment_method"),
+    note: text("note"),
+    receiptUrl: text("receipt_url"),
+    recurringId: text("recurring_id"),
+    period: text("period"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("compta_expenses_date_idx").on(t.date),
+    uniqueIndex("compta_expenses_recurring_period_uq").on(t.recurringId, t.period),
+  ],
+);
+
+export const comptaRecurring = pgTable("compta_recurring", {
+  id: text("id").primaryKey(),
+  label: text("label").notNull(),
+  supplier: text("supplier").notNull(),
+  category: text("category").notNull(),
+  amountCents: integer("amount_cents").notNull(),
+  dayOfMonth: integer("day_of_month").notNull().default(1),
+  active: boolean("active").notNull().default(true),
+  startMonth: text("start_month").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const comptaSales = pgTable(
+  "compta_sales",
+  {
+    id: text("id").primaryKey(),
+    date: date("date", { mode: "string" }).notNull(),
+    channel: text("channel").notNull(),
+    label: text("label").notNull(),
+    grossCents: integer("gross_cents").notNull(),
+    feesCents: integer("fees_cents").notNull().default(0),
+    importKey: text("import_key").unique(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("compta_sales_date_idx").on(t.date)],
+);
+
+export const comptaStripeFees = pgTable("compta_stripe_fees", {
+  stripeSessionId: text("stripe_session_id").primaryKey(),
+  feeCents: integer("fee_cents").notNull(),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
 });
