@@ -56,3 +56,21 @@ test("achats CSV uses note or category label", () => {
   assert.ok(csv.includes("04/03/2026;"));
   assert.ok(csv.includes(";Lot;Cartes et lots;9,99;CB\r\n"));
 });
+
+test("CSV neutralise les formules dans les colonnes texte seulement", () => {
+  const achats = buildAchatsCsv([
+    { date: "2026-03-04", supplier: '=HYPERLINK("x")', category: "cartes", amountCents: -300, paymentMethod: "@cmd", note: "-2+3" } as ExpenseRow,
+  ]);
+  assert.ok(achats.includes(`;"'=HYPERLINK(""x"")";'-2+3;Cartes et lots;-3,00;'@cmd\r\n`));
+  const recettes = buildRecettesCsv([
+    { date: "2026-12-05", reference: "+1", client: "+cmd|x", channel: "site", paymentMethod: "Carte (Stripe)", amountCents: -300 },
+  ]);
+  assert.ok(recettes.includes("05/12/2026;'+1;'+cmd|x;Site;Carte (Stripe);-3,00\r\n"));
+});
+
+test("CSV met entre guillemets une valeur avec retour a la ligne", () => {
+  const csv = buildRecettesCsv([
+    { date: "2026-12-05", reference: "R", client: "Jean\nDupont", channel: "site", paymentMethod: "Carte (Stripe)", amountCents: 100 },
+  ]);
+  assert.ok(csv.includes('R;"Jean\nDupont";Site'));
+});

@@ -21,6 +21,11 @@ function field(value: string): string {
   return /[;"\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
+// Texte libre : neutralise les formules (Excel) avec une apostrophe
+function text(value: string): string {
+  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+}
+
 function toCsv(header: string[], lines: string[][]): string {
   return BOM + [header, ...lines].map((l) => l.map(field).join(";")).join("\r\n") + "\r\n";
 }
@@ -77,10 +82,10 @@ export function buildRecettesCsv(entries: RecetteEntry[]): string {
     ["Date", "Référence", "Client", "Canal", "Mode d'encaissement", "Montant"],
     entries.map((e) => [
       frDate(e.date),
-      e.reference,
-      e.client,
+      text(e.reference),
+      text(e.client),
       channelLabel(e.channel),
-      e.paymentMethod,
+      text(e.paymentMethod),
       csvAmount(e.amountCents),
     ]),
   );
@@ -91,11 +96,11 @@ export function buildAchatsCsv(rows: ExpenseRow[]): string {
     ["Date", "Fournisseur", "Nature", "Catégorie", "Montant", "Mode de paiement"],
     rows.map((r) => [
       frDate(r.date),
-      r.supplier,
-      r.note || categoryLabel(r.category),
+      text(r.supplier),
+      text(r.note || categoryLabel(r.category)),
       categoryLabel(r.category),
       csvAmount(r.amountCents),
-      r.paymentMethod ?? "",
+      text(r.paymentMethod ?? ""),
     ]),
   );
 }
