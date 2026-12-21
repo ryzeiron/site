@@ -4,7 +4,34 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { EXPENSE_CATEGORIES } from "@/lib/compta/categories";
 import { PAYMENT_METHODS } from "@/lib/compta/expense-input";
+import { fitWithin } from "@/lib/compta/image-size";
 import type { ExpenseRow } from "@/lib/compta/types";
+
+const TOO_HEAVY = "Photo trop lourde (4 Mo max). Prends une photo plus légère ou une capture d'écran.";
+const MAX_SIDE = 1600;
+const FALLBACK_MAX_BYTES = 4 * 1024 * 1024;
+
+// Reduit la photo (1600 px, JPEG 0.8) ; null si trop lourde et illisible par le navigateur
+async function prepareReceipt(file: File): Promise<File | null> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const { width, height } = fitWithin(bitmap.width, bitmap.height, MAX_SIDE);
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("canvas");
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close?.();
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.8),
+    );
+    if (!blob) throw new Error("encode");
+    return new File([blob], "receipt.jpg", { type: "image/jpeg" });
+  } catch {
+    return file.size <= FALLBACK_MAX_BYTES ? file : null;
+  }
+}
 
 const field =
   "w-full rounded-lg border border-white/10 bg-violet-950/60 px-3 py-2 text-sm text-white";
@@ -39,13 +66,22 @@ export default function ExpenseForm({
     try {
       const data = new FormData(event.currentTarget);
       if (removeReceipt) data.set("removeReceipt", "1");
+      const receipt = data.get("receipt");
+      if (receipt instanceof File && receipt.size > 0) {
+        const prepared = await prepareReceipt(receipt);
+        if (!prepared) {
+          setError(TOO_HEAVY);
+          return;
+        }
+        data.set("receipt", prepared);
+      }
       const res = await fetch(
         expense ? `/api/compta/expenses/${expense.id}` : "/api/compta/expenses",
         { method: expense ? "PATCH" : "POST", body: data },
       );
       const json = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(json.error ?? "Enregistrement impossible.");
+        setError(res.status === 413 ? TOO_HEAVY : (json.error ?? "Enregistrement impossible."));
         return;
       }
       if (!expense) setFormKey((k) => k + 1); // vide le formulaire
