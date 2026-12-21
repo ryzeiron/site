@@ -13,6 +13,7 @@ import type { ExpenseCategory } from "./categories";
 import { ComptaSetupError, isMissingTableError } from "./errors";
 import { eurosToCents } from "./money";
 import { monthRange, shiftMonth } from "./periods";
+import { planRecurringExpenses } from "./recurring";
 import type {
   ExpenseInput,
   ExpenseRow,
@@ -173,6 +174,12 @@ export function insertRecurringExpenses(rows: RecurringExpenseInsert[]): Promise
       .returning({ id: comptaExpenses.id });
     return inserted.length;
   });
+}
+
+// Cree les depenses recurrentes manquantes jusqu'a upToMonth (idempotent)
+export async function ensureRecurringExpenses(upToMonth: string): Promise<number> {
+  const plan = planRecurringExpenses(await listRecurring(), upToMonth);
+  return insertRecurringExpenses(plan);
 }
 
 // --- Ventes hors site ---
