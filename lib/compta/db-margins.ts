@@ -153,6 +153,16 @@ export function replaceSaleItems(saleId: string, items: SaleItemInput[]): Promis
   });
 }
 
+// Ventes neuves (import) : une seule insertion, rien a remplacer
+export function insertSaleItems(items: (SaleItemInput & { saleId: string })[]): Promise<void> {
+  if (items.length === 0) return Promise.resolve();
+  return run(async () => {
+    await getDb()
+      .insert(comptaSaleItems)
+      .values(items.map((i) => ({ ...i, id: crypto.randomUUID() })));
+  });
+}
+
 export function markSaleItemsStockRemoved(itemIds: string[]): Promise<void> {
   if (itemIds.length === 0) return Promise.resolve();
   return run(async () => {

@@ -1,13 +1,19 @@
 // Correspondance des colonnes d'un fichier de ventes de live (pur, sans serveur)
 import { createHash } from "node:crypto";
 import { parseAmountInput } from "./money";
+import { platformFeeCents } from "./platform-fees";
 import type { SalesChannel } from "./categories";
+import type { PlatformFeeRule, SaleItemInput } from "./types";
 
 export type ImportedSale = {
   date: string; // YYYY-MM-DD ("" si le fichier n'a pas de date et aucune date par defaut)
   label: string;
-  grossCents: number;
+  grossCents: number; // articles + port - rembourse
   feesCents: number;
+  shippingCents: number;
+  items: SaleItemInput[]; // cartes reconnues par le SKU
+  feesFromFile: boolean; // false : frais a calculer avec le bareme
+  orderId: string; // "" si le fichier n'en a pas
   importKey: string;
 };
 export type IgnoredLine = { line: number; reason: string };
@@ -17,6 +23,12 @@ const AMOUNT = ["total", "price", "prix", "amount", "montant", "sold price", "pr
 const FEES = ["fee", "fees", "frais", "commission"];
 const LABEL = ["title", "titre", "product", "produit", "item", "name", "nom"];
 const ORDER = ["order id", "order number", "numero de commande", "n de commande", "id commande"];
+const SHIPPING = ["frais de port", "shipping", "shipping fee", "shipping price", "shipping cost", "shipping amount"];
+const REFUND = ["montant rembourse", "refunded amount"];
+const PAYMENT = ["statut de paiement", "payment status"];
+const SKU = ["sku"];
+const QUANTITY = ["quantity", "quantite", "qty"];
+const PAID = new Set(["succes", "success", "paid", "paye", "payee", "complete", "completed", "reussi"]);
 
 // Meme regle que lib/whatnot-sales.ts
 const CANCELLED_TEXT = /(cancel|annul|refund|rembours|fail|echou|echec)/;
@@ -32,9 +44,16 @@ function norm(value: string): string {
     .trim();
 }
 
-function findColumn(headers: string[], names: string[]): number {
+// Nom exact d'abord ; puis, si demande, en-tete qui commence par le nom
+// ("date de commande dd mm yyyy"), le plus precis en premier
+function findColumn(headers: string[], names: string[], prefix?: { not?: RegExp }): number {
   for (const name of names) {
     const i = headers.indexOf(name);
+    if (i >= 0) return i;
+  }
+  if (!prefix) return -1;
+  for (const name of [...names].sort((a, b) => b.length - a.length)) {
+    const i = headers.findIndex((h) => h.startsWith(`${name} `) && !prefix.not?.test(h));
     if (i >= 0) return i;
   }
   return -1;
@@ -77,6 +96,21 @@ function parseMoney(value: string, allowZero: boolean): number | null | "ambigu"
   return r.ok ? r.cents : null;
 }
 
+// Cellule facultative (port, frais, remboursement) : vide ou "N/A" => 0
+function parseOptionalMoney(value: string): number | null | "ambigu" {
+  const s = value.trim();
+  if (s === "" || /^(n\/?a|-)$/i.test(s)) return 0;
+  return parseMoney(s, true);
+}
+
+// SKU "<cardId>:<variante>" (meme forme que l'export du site)
+function skuItems(sku: string, quantity: string, amountCents: number): SaleItemInput[] {
+  const m = /^([^\s:]+):([^\s:]+)$/.exec(sku.trim());
+  const q = quantity.trim() === "" ? 1 : /^\d{1,3}$/.test(quantity.trim()) ? Number(quantity) : 0;
+  if (!m || q < 1) return [];
+  return [{ cardId: m[1], variant: m[2].toLowerCase(), quantity: q, unitPriceCents: Math.round(amountCents / q) }];
+}
+
 function isCancelled(cells: string[], text: number[], flag: number[]): boolean {
   for (const i of text) {
     const v = norm(cells[i] ?? "");
@@ -109,14 +143,33 @@ export function mapSalesRows(
     return { sales, ignored: [{ line: 1, reason: "Colonne du montant introuvable" }], hasDateColumn: false };
   }
 
-  const dateCol = findColumn(headers, DATE);
-  const amountCol = findColumn(headers, AMOUNT);
-  const feesCol = findColumn(headers, FEES);
-  const labelCol = findColumn(headers, LABEL);
-  const orderCol = findColumn(headers, ORDER);
+  const dateCol = findColumn(headers, DATE, {
+    not: /(rembours|refund|cancel|annul|etiquette|label|generation)/,
+  });
+  const amountCol = findColumn(headers, AMOUNT); // exact : pas "montant net"
+  const shippingCol = findColumn(headers, ["frais de port"], {});
+  const shipping = shippingCol >= 0 ? shippingCol : findColumn(headers, SHIPPING);
+  // "frais" reste exact : sinon "frais de port" serait pris pour une commission
+  const feesExact = findColumn(headers, FEES);
+  const feesCol =
+    feesExact >= 0
+      ? feesExact
+      : findColumn(headers, ["fee", "fees", "commission"], { not: /\b(rate|taux|port|shipping|envoi)\b/ });
+  const labelCol = findColumn(headers, LABEL, {
+    not: /\b(id|price|prix|sku|number|numero|quantity|quantite|count|url)\b/,
+  });
+  const orderExact = findColumn(headers, [...ORDER, "commande"]);
+  const orderCol =
+    orderExact >= 0 ? orderExact : findColumn(headers, ORDER, { not: /\b(date|status|statut)\b/ });
+  const refundCol = findColumn(headers, REFUND, {});
+  const paymentCol = findColumn(headers, PAYMENT, {});
+  const skuCol = findColumn(headers, SKU);
+  const quantityCol = findColumn(headers, QUANTITY);
   const statusText: number[] = [];
   const statusFlag: number[] = [];
   headers.forEach((h, i) => {
+    // paiement et montant rembourse sont traites a part ("1" n'est pas un drapeau)
+    if (i === paymentCol || i === refundCol) return;
     if (/\b(status|statut)\b/.test(h)) statusText.push(i);
     else if (/(cancel|annul|refund|rembours)/.test(h)) statusFlag.push(i);
   });
@@ -131,18 +184,38 @@ export function mapSalesRows(
       ignored.push({ line, reason: "Annulée" });
       continue;
     }
-    const gross = parseMoney(cells[amountCol] ?? "", false);
-    if (gross === "ambigu") {
+    // zero accepte ici : un article offert peut avoir des frais de port payes
+    const amount = parseMoney(cells[amountCol] ?? "", true);
+    const port = shipping >= 0 ? parseOptionalMoney(cells[shipping] ?? "") : 0;
+    const refunded = refundCol >= 0 ? parseOptionalMoney(cells[refundCol] ?? "") : 0;
+    if (amount === "ambigu" || port === "ambigu" || refunded === "ambigu") {
       ignored.push({ line, reason: "Montant ambigu" });
       continue;
     }
-    if (gross === null) {
+    if (amount === null || amount + (port ?? 0) <= 0) {
       ignored.push({ line, reason: "Montant illisible" });
+      continue;
+    }
+    if (port === null) {
+      ignored.push({ line, reason: "Frais de port illisibles" });
+      continue;
+    }
+    if (refunded === null) {
+      ignored.push({ line, reason: "Remboursement illisible" });
+      continue;
+    }
+    if (refunded >= amount + port) {
+      ignored.push({ line, reason: "Remboursée" });
+      continue;
+    }
+    const payment = paymentCol >= 0 ? norm(cells[paymentCol] ?? "") : "";
+    if (payment && !PAID.has(payment)) {
+      ignored.push({ line, reason: "Paiement non abouti" });
       continue;
     }
     let fees = 0;
     if (feesCol >= 0 && (cells[feesCol] ?? "").trim() !== "") {
-      const f = parseMoney(cells[feesCol], true);
+      const f = parseOptionalMoney(cells[feesCol]);
       if (f === "ambigu") {
         ignored.push({ line, reason: "Frais ambigus" });
         continue;
@@ -175,16 +248,51 @@ export function mapSalesRows(
     sales.push({
       date,
       label,
-      grossCents: gross,
+      grossCents: amount + port - refunded,
       feesCents: fees,
+      shippingCents: port,
+      items:
+        skuCol >= 0
+          ? skuItems(cells[skuCol] ?? "", quantityCol >= 0 ? cells[quantityCol] ?? "" : "", amount)
+          : [],
+      feesFromFile: feesCol >= 0,
+      orderId,
       importKey: n === 1 ? base : `${base}#${n}`,
     });
   }
   return { sales, ignored, hasDateColumn: dateCol >= 0 };
 }
 
+// Fichier sans colonne commission : bareme applique une fois par commande
+// (frais fixe unique), reparti entre ses lignes au prorata du brut
+export function applyPlatformFees(
+  sales: ImportedSale[],
+  rules: PlatformFeeRule[],
+  channel: Exclude<SalesChannel, "site">,
+): ImportedSale[] {
+  const groups = new Map<string, number[]>();
+  sales.forEach((s, i) => {
+    if (s.feesFromFile) return;
+    const key = s.orderId ? `order:${s.orderId}` : `line:${i}`;
+    groups.set(key, [...(groups.get(key) ?? []), i]);
+  });
+  const result = [...sales];
+  for (const indexes of groups.values()) {
+    const gross = indexes.reduce((sum, i) => sum + sales[i].grossCents, 0);
+    const total = platformFeeCents(rules, channel, sales[indexes[0]].date, gross);
+    const shares = indexes.map((i) => Math.floor((total * sales[i].grossCents) / gross));
+    shares[0] += total - shares.reduce((a, b) => a + b, 0);
+    indexes.forEach((i, n) => {
+      result[i] = { ...sales[i], feesCents: shares[n] };
+    });
+  }
+  return result;
+}
+
+type SaleFields = Pick<ImportedSale, "date" | "label" | "grossCents" | "feesCents">;
+
 export type ParsedSaleFields =
-  | { ok: true; fields: Omit<ImportedSale, "importKey"> & { channel: Exclude<SalesChannel, "site"> } }
+  | { ok: true; fields: SaleFields & { channel: Exclude<SalesChannel, "site"> } }
   | { ok: false; error: string };
 
 // Saisie manuelle d'une vente de live

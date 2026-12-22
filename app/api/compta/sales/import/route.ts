@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/admin/auth";
 import { insertImportedSales } from "@/lib/compta/db";
-import { ComptaSetupError } from "@/lib/compta/errors";
-import { mapSalesRows, parseSaleDate } from "@/lib/compta/sales-import";
+import { insertSaleItems, listPlatformFeeRules } from "@/lib/compta/db-margins";
+import { ComptaSetupError, MarginsSetupError } from "@/lib/compta/errors";
+import { applyPlatformFees, mapSalesRows, parseSaleDate } from "@/lib/compta/sales-import";
 import { decodeSalesFile, isSpreadsheetBinary, MAX_SALES_FILE_BYTES, parseCsv } from "@/lib/whatnot-sales";
 
 export const runtime = "nodejs";
 
 const MAX_ROWS = 5000;
+const NO_CARDS = "Cartes non reliées : lance la migration drizzle/0024_compta_marges.sql dans Neon";
 
 function fail(error: string, status = 400) {
   return NextResponse.json({ error }, { status });
@@ -49,7 +51,23 @@ export async function POST(request: Request) {
     if (!parsed) return fail("Date des ventes invalide.");
     defaultDate = parsed;
   }
-  const { sales, ignored, hasDateColumn } = mapSalesRows(rows, channel, { defaultDate });
+  const mapped = mapSalesRows(rows, channel, { defaultDate });
+  const { ignored, hasDateColumn } = mapped;
+
+  // Sans la migration 0024 : import quand meme, sans cartes ni bareme
+  let rules: Awaited<ReturnType<typeof listPlatformFeeRules>> = [];
+  let marginsReady = true;
+  try {
+    rules = await listPlatformFeeRules();
+  } catch (error) {
+    if (!(error instanceof MarginsSetupError)) throw error;
+    marginsReady = false;
+  }
+  const sales = applyPlatformFees(mapped.sales, rules, channel);
+  let warning: string | null = null;
+  if (!marginsReady) {
+    warning = sales.some((s) => !s.feesFromFile) ? `${NO_CARDS} (commissions non calculées).` : `${NO_CARDS}.`;
+  }
 
   if (action === "preview") {
     return NextResponse.json({
@@ -57,6 +75,8 @@ export async function POST(request: Request) {
       ignored,
       hasDateColumn,
       defaultDate,
+      warning,
+      feesFromFile: sales.every((s) => s.feesFromFile),
       totals: {
         count: sales.length,
         grossCents: sales.reduce((s, x) => s + x.grossCents, 0),
@@ -66,8 +86,25 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await insertImportedSales(sales.map((s) => ({ ...s, channel })));
-    return NextResponse.json(result);
+    const { inserted, skipped, created } = await insertImportedSales(
+      sales.map((s) => ({ ...s, channel })),
+    );
+    let linked = 0;
+    if (marginsReady) {
+      const byKey = new Map(sales.map((s) => [s.importKey, s.items]));
+      const items = created.flatMap(({ id, importKey }) =>
+        (byKey.get(importKey) ?? []).map((item) => ({ ...item, saleId: id })),
+      );
+      try {
+        await insertSaleItems(items);
+        linked = items.length;
+      } catch (error) {
+        // les ventes sont deja enregistrees : le signaler sans annoncer un echec
+        console.error("compta import : cartes non reliees", error);
+        warning = "Les ventes sont ajoutées, mais les cartes n'ont pas pu être reliées.";
+      }
+    }
+    return NextResponse.json({ inserted, skipped, linked, warning });
   } catch (error) {
     if (error instanceof ComptaSetupError) return fail(error.message, 500);
     throw error;

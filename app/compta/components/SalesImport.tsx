@@ -16,6 +16,8 @@ type Preview = {
   ignored: IgnoredLine[];
   hasDateColumn: boolean;
   defaultDate: string;
+  warning: string | null;
+  feesFromFile: boolean;
   totals: { count: number; grossCents: number; feesCents: number };
 };
 
@@ -35,6 +37,7 @@ export default function SalesImport() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
 
   async function send(action: "preview" | "apply"): Promise<Response | null> {
     const data = new FormData(formRef.current!);
@@ -55,6 +58,7 @@ export default function SalesImport() {
     setBusy(true);
     setError(null);
     setDone(null);
+    setWarning(null);
     try {
       const res = await send(action);
       if (!res) return;
@@ -62,6 +66,7 @@ export default function SalesImport() {
         error?: string;
         inserted?: number;
         skipped?: number;
+        linked?: number;
       } & Partial<Preview>;
       if (!res.ok) {
         setError(json.error ?? "Import impossible.");
@@ -72,7 +77,10 @@ export default function SalesImport() {
       } else {
         const n = json.inserted ?? 0;
         const m = json.skipped ?? 0;
-        setDone(`${n} vente${n > 1 ? "s" : ""} ajoutée${n > 1 ? "s" : ""}, ${m} déjà importée${m > 1 ? "s" : ""}`);
+        const k = json.linked ?? 0;
+        const cards = k > 0 ? `, ${k} ligne${k > 1 ? "s" : ""} reliée${k > 1 ? "s" : ""} à une carte` : "";
+        setDone(`${n} vente${n > 1 ? "s" : ""} ajoutée${n > 1 ? "s" : ""}, ${m} déjà importée${m > 1 ? "s" : ""}${cards}`);
+        setWarning(json.warning ?? null);
         setPreview(null);
         formRef.current?.reset();
         router.refresh();
@@ -135,12 +143,19 @@ export default function SalesImport() {
       )}
       {done && <p role="status" className="rounded-lg bg-emerald-500/15 p-2 text-sm text-emerald-200">{done}</p>}
 
+      {(preview?.warning ?? warning) && (
+        <p role="status" className="rounded-lg bg-amber-500/10 p-2 text-xs text-amber-100">
+          {preview?.warning ?? warning}
+        </p>
+      )}
+
       {preview && (
         <div className="space-y-3">
           <p className="text-sm font-semibold">
             {preview.totals.count} vente{preview.totals.count > 1 ? "s" : ""} · brut{" "}
             <span className="tabular-nums">{formatCents(preview.totals.grossCents)}</span> · frais{" "}
-            <span className="tabular-nums">{formatCents(preview.totals.feesCents)}</span>
+            <span className="tabular-nums">{formatCents(preview.totals.feesCents)}</span> (
+            {preview.feesFromFile ? "du fichier" : "calculée"})
           </p>
           {!preview.hasDateColumn && (
             <p className="rounded-lg bg-amber-500/10 p-2 text-xs text-amber-100">
@@ -154,6 +169,7 @@ export default function SalesImport() {
                   <tr>
                     <th className="p-1">Date</th>
                     <th className="p-1">Libellé</th>
+                    <th className="p-1">Carte</th>
                     <th className="p-1 text-right">Brut</th>
                     <th className="p-1 text-right">Frais</th>
                   </tr>
@@ -163,6 +179,9 @@ export default function SalesImport() {
                     <tr key={s.importKey} className="border-t border-white/10">
                       <td className="p-1">{frDate(s.date)}</td>
                       <td className="p-1">{s.label}</td>
+                      <td className="p-1">
+                        {s.items.map((i) => `${i.cardId} (${i.variant}) × ${i.quantity}`).join(", ") || "—"}
+                      </td>
                       <td className="p-1 text-right tabular-nums">{formatCents(s.grossCents)}</td>
                       <td className="p-1 text-right tabular-nums">{formatCents(s.feesCents)}</td>
                     </tr>

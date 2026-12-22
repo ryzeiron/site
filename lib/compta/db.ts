@@ -245,18 +245,31 @@ export function deleteSale(id: string): Promise<void> {
   });
 }
 
-// Reimport du meme fichier : import_key deja connue => ignoree
+// Reimport du meme fichier : import_key deja connue => ignoree.
+// created : les ventes reellement inserees, pour y rattacher les cartes
 export function insertImportedSales(
   rows: SaleInput[],
-): Promise<{ inserted: number; skipped: number }> {
-  if (rows.length === 0) return Promise.resolve({ inserted: 0, skipped: 0 });
+): Promise<{ inserted: number; skipped: number; created: { id: string; importKey: string }[] }> {
+  if (rows.length === 0) return Promise.resolve({ inserted: 0, skipped: 0, created: [] });
   return run(async () => {
     const inserted = await getDb()
       .insert(comptaSales)
-      .values(rows.map((r) => ({ ...r, id: crypto.randomUUID() })))
+      // colonnes explicites : les lignes importees portent d'autres champs
+      .values(
+        rows.map(({ date, channel, label, grossCents, feesCents, importKey }) => ({
+          id: crypto.randomUUID(),
+          date,
+          channel,
+          label,
+          grossCents,
+          feesCents,
+          importKey,
+        })),
+      )
       .onConflictDoNothing({ target: comptaSales.importKey })
-      .returning({ id: comptaSales.id });
-    return { inserted: inserted.length, skipped: rows.length - inserted.length };
+      .returning({ id: comptaSales.id, importKey: comptaSales.importKey });
+    const created = inserted.map((r) => ({ id: r.id, importKey: r.importKey ?? "" }));
+    return { inserted: created.length, skipped: rows.length - created.length, created };
   });
 }
 
