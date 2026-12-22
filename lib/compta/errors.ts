@@ -1,9 +1,17 @@
 // Erreur de configuration : la migration n'a pas ete lancee
 
 export class ComptaSetupError extends Error {
-  constructor() {
-    super("Lance la migration drizzle/0023_compta.sql dans Neon");
+  constructor(message = "Lance la migration drizzle/0023_compta.sql dans Neon") {
+    super(message);
     this.name = "ComptaSetupError";
+  }
+}
+
+// Tables marges/cartes absentes : le reste de la compta fonctionne sans
+export class MarginsSetupError extends ComptaSetupError {
+  constructor() {
+    super("Lance la migration drizzle/0024_compta_marges.sql dans Neon");
+    this.name = "MarginsSetupError";
   }
 }
 

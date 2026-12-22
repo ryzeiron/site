@@ -9,6 +9,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
@@ -419,3 +420,62 @@ export const comptaStripeFees = pgTable("compta_stripe_fees", {
   feeCents: integer("fee_cents").notNull(),
   fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// --- Compta marges (migration drizzle/0024_compta_marges.sql) ---
+
+export const comptaPurchaseLines = pgTable(
+  "compta_purchase_lines",
+  {
+    id: text("id").primaryKey(),
+    expenseId: text("expense_id").notNull(),
+    cardId: text("card_id").notNull(),
+    variant: text("variant").notNull(),
+    quantity: integer("quantity").notNull(),
+    unitCostCents: integer("unit_cost_cents").notNull(),
+  },
+  (t) => [index("compta_purchase_lines_expense_idx").on(t.expenseId)],
+);
+
+export const comptaOrderItems = pgTable(
+  "compta_order_items",
+  {
+    stripeSessionId: text("stripe_session_id").notNull(),
+    cardId: text("card_id").notNull(),
+    variant: text("variant").notNull(),
+    quantity: integer("quantity").notNull(),
+    unitPriceCents: integer("unit_price_cents").notNull(),
+  },
+  (t) => [
+    unique("compta_order_items_session_card_variant_uq").on(
+      t.stripeSessionId,
+      t.cardId,
+      t.variant,
+    ),
+  ],
+);
+
+export const comptaSaleItems = pgTable(
+  "compta_sale_items",
+  {
+    id: text("id").primaryKey(),
+    saleId: text("sale_id").notNull(),
+    cardId: text("card_id").notNull(),
+    variant: text("variant").notNull(),
+    quantity: integer("quantity").notNull(),
+    unitPriceCents: integer("unit_price_cents").notNull(),
+    stockRemoved: boolean("stock_removed").notNull().default(false),
+  },
+  (t) => [index("compta_sale_items_sale_idx").on(t.saleId)],
+);
+
+export const comptaPlatformFees = pgTable(
+  "compta_platform_fees",
+  {
+    id: text("id").primaryKey(),
+    channel: text("channel").notNull(),
+    startDate: date("start_date", { mode: "string" }).notNull(),
+    percentBp: integer("percent_bp").notNull(),
+    fixedCents: integer("fixed_cents").notNull().default(0),
+  },
+  (t) => [unique("compta_platform_fees_channel_start_uq").on(t.channel, t.startDate)],
+);

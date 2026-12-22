@@ -62,3 +62,44 @@ export type RecurringExpenseInsert = {
   category: ExpenseCategory;
   amountCents: number;
 };
+
+// --- Marges (migration 0024) ---
+
+export type PurchaseLine = {
+  id: string;
+  expenseId: string;
+  cardId: string;
+  variant: string;
+  quantity: number;
+  unitCostCents: number;
+};
+export type PurchaseLineInput = Omit<PurchaseLine, "id" | "expenseId">;
+
+export type OrderItem = {
+  stripeSessionId: string;
+  cardId: string;
+  variant: string;
+  quantity: number;
+  unitPriceCents: number; // apres remise
+};
+export type OrderItemInput = Omit<OrderItem, "stripeSessionId">;
+
+export type SaleItem = {
+  id: string;
+  saleId: string;
+  cardId: string;
+  variant: string;
+  quantity: number;
+  unitPriceCents: number;
+  stockRemoved: boolean; // deja retiree du stock du site
+};
+export type SaleItemInput = Omit<SaleItem, "id" | "saleId" | "stockRemoved">;
+
+export type PlatformFeeRule = {
+  id: string;
+  channel: Exclude<SalesChannel, "site">;
+  startDate: string; // YYYY-MM-DD
+  percentBp: number; // 240 = 2,4 %
+  fixedCents: number; // par commande
+};
+export type PlatformFeeRuleInput = Omit<PlatformFeeRule, "id">;

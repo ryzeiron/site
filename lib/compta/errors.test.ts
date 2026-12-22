@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isMissingTableError, ComptaSetupError } from "./errors";
+import { isMissingTableError, ComptaSetupError, MarginsSetupError } from "./errors";
 
 test("isMissingTableError reconnait 42P01", () => {
   assert.equal(isMissingTableError({ code: "42P01" }), true);
@@ -15,4 +15,11 @@ test("isMissingTableError rejette le reste", () => {
 
 test("ComptaSetupError a un message francais", () => {
   assert.match(new ComptaSetupError().message, /0023_compta\.sql/);
+});
+
+test("MarginsSetupError est une ComptaSetupError avec le message 0024", () => {
+  const error = new MarginsSetupError();
+  assert.ok(error instanceof ComptaSetupError);
+  assert.equal(error.name, "MarginsSetupError");
+  assert.equal(error.message, "Lance la migration drizzle/0024_compta_marges.sql dans Neon");
 });
