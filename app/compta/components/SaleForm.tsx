@@ -25,6 +25,7 @@ export type EditableSale = {
   label: string;
   grossCents: number;
   feesCents: number;
+  shippingCents: number; // 0 : inconnu ou hors montant
   lines: EditorSaleLine[];
   removed: Record<string, number>; // "carte:variante" -> deja retire du stock
 };
@@ -48,7 +49,7 @@ function initial(sale?: EditableSale) {
     label: sale?.label ?? "",
     gross: sale ? centsToInput(sale.grossCents) : "",
     fees: sale ? centsToInput(sale.feesCents) : "",
-    shipping: "",
+    shipping: sale?.shippingCents ? centsToInput(sale.shippingCents) : "",
   };
 }
 
@@ -111,12 +112,18 @@ export default function SaleForm({ sale, rules, cardsNotice }: Props) {
     }
     setBusy(true);
     try {
-      const { shipping: _shipping, ...fields } = values;
+      const { shipping: shippingText, ...fields } = values;
       const items = !cardsNotice && prices.ok ? prices.rows : undefined;
       const res = await fetch(sale ? `/api/compta/sales/${sale.id}` : "/api/compta/sales", {
         method: sale ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...fields, items, removeStock: hasCards && removeStock }),
+        body: JSON.stringify({
+          ...fields,
+          items,
+          removeStock: hasCards && removeStock,
+          // champ cache sans carte : on ne l'envoie que s'il est lisible
+          shipping: !cardsNotice && shipping !== null ? shippingText : undefined,
+        }),
       });
       const json = (await res.json().catch(() => ({}))) as {
         error?: string;

@@ -3,7 +3,7 @@ import { isAdmin } from "@/lib/admin/auth";
 import { createSale, deleteSale } from "@/lib/compta/db";
 import { replaceSaleItems } from "@/lib/compta/db-margins";
 import { ComptaSetupError } from "@/lib/compta/errors";
-import { readSaleRequest, removeSaleStock } from "@/lib/compta/sale-save";
+import { readSaleRequest, removeSaleStock, saveSaleShipping } from "@/lib/compta/sale-save";
 
 export const runtime = "nodejs";
 
@@ -18,7 +18,10 @@ export async function POST(request: Request) {
     const input = await readSaleRequest(request);
     if (!input.ok) return fail(input.error, input.status);
     const sale = await createSale({ ...input.fields, importKey: null });
-    if (!input.items?.length) return NextResponse.json({ sale });
+    if (!input.items?.length) {
+      await saveSaleShipping(sale.id, input.shippingCents);
+      return NextResponse.json({ sale });
+    }
 
     let rows;
     try {
@@ -28,6 +31,7 @@ export async function POST(request: Request) {
       await deleteSale(sale.id);
       throw error;
     }
+    await saveSaleShipping(sale.id, input.shippingCents);
     const stock = input.removeStock ? await removeSaleStock(sale.id, rows) : undefined;
     return NextResponse.json({ sale, stock });
   } catch (error) {

@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/admin/auth";
-import { insertImportedSales } from "@/lib/compta/db";
-import { insertSaleItems, listPlatformFeeRules } from "@/lib/compta/db-margins";
+import { insertImportedSales, listSalesByLabels } from "@/lib/compta/db";
+import { insertSaleItems, insertSaleShipping, listPlatformFeeRules } from "@/lib/compta/db-margins";
 import { ComptaSetupError, MarginsSetupError } from "@/lib/compta/errors";
-import { applyPlatformFees, mapSalesRows, parseSaleDate } from "@/lib/compta/sales-import";
+import { applyPlatformFees, mapSalesRows, oldImportSuspects, parseSaleDate } from "@/lib/compta/sales-import";
 import { decodeSalesFile, isSpreadsheetBinary, MAX_SALES_FILE_BYTES, parseCsv } from "@/lib/whatnot-sales";
 
 export const runtime = "nodejs";
@@ -69,9 +69,19 @@ export async function POST(request: Request) {
     warning = sales.some((s) => !s.feesFromFile) ? `${NO_CARDS} (commissions non calculées).` : `${NO_CARDS}.`;
   }
 
+  let suspects: string[];
+  try {
+    const existing = await listSalesByLabels(channel, [...new Set(sales.map((s) => s.label))]);
+    suspects = oldImportSuspects(sales, existing, channel);
+  } catch (error) {
+    if (error instanceof ComptaSetupError) return fail(error.message, 500);
+    throw error;
+  }
+
   if (action === "preview") {
     return NextResponse.json({
       sales,
+      suspects,
       ignored,
       hasDateColumn,
       defaultDate,
@@ -85,9 +95,12 @@ export async function POST(request: Request) {
     });
   }
 
+  // Les lignes suspectes ne sont ajoutees que sur demande
+  const excluded = new Set(form.get("addSuspects") === "1" ? [] : suspects);
+  const kept = sales.filter((s) => !excluded.has(s.importKey));
   try {
     const { inserted, skipped, created } = await insertImportedSales(
-      sales.map((s) => ({ ...s, channel })),
+      kept.map((s) => ({ ...s, channel })),
     );
     let linked = 0;
     if (marginsReady) {
@@ -104,7 +117,22 @@ export async function POST(request: Request) {
         warning = "Les ventes sont ajoutées, mais les cartes n'ont pas pu être reliées.";
       }
     }
-    return NextResponse.json({ inserted, skipped, linked, warning });
+    if (marginsReady) {
+      const byKey = new Map(kept.map((s) => [s.importKey, s]));
+      const shipping = created.flatMap(({ id, importKey }) => {
+        const s = byKey.get(importKey);
+        return s && s.shippingCents > 0
+          ? [{ saleId: id, shippingCents: s.shippingCents, inGross: s.shippingInGross }]
+          : [];
+      });
+      try {
+        await insertSaleShipping(shipping);
+      } catch (error) {
+        console.error("compta import : frais de port non enregistres", error);
+        warning ??= "Les ventes sont ajoutées, mais les frais de port n'ont pas été mémorisés.";
+      }
+    }
+    return NextResponse.json({ inserted, skipped, linked, warning, unticked: excluded.size });
   } catch (error) {
     if (error instanceof ComptaSetupError) return fail(error.message, 500);
     throw error;

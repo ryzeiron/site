@@ -1,14 +1,19 @@
 import { redirect } from "next/navigation";
 import { isAdmin } from "@/lib/admin/auth";
 import { listSales } from "@/lib/compta/db";
-import { listPlatformFeeRules, listSaleItems, listSaleStockRemovals } from "@/lib/compta/db-margins";
+import {
+  listPlatformFeeRules,
+  listSaleItems,
+  listSaleShipping,
+  listSaleStockRemovals,
+} from "@/lib/compta/db-margins";
 import { ComptaSetupError, MarginsSetupError } from "@/lib/compta/errors";
 import { channelLabel } from "@/lib/compta/categories";
 import { formatCents } from "@/lib/compta/money";
 import { loadPickerCards } from "@/lib/compta/picker-cards";
 import { centsToInput } from "@/lib/compta/purchase-form";
 import { savedSaleLines } from "@/lib/compta/sale-form";
-import type { PlatformFeeRule, SaleItem, SaleRow, SaleStockRemoval } from "@/lib/compta/types";
+import type { PlatformFeeRule, SaleItem, SaleRow, SaleShipping, SaleStockRemoval } from "@/lib/compta/types";
 import DeleteSaleButton from "../components/DeleteSaleButton";
 import MonthPicker, { monthLabel, resolveMonth } from "../components/MonthPicker";
 import SaleEditor from "../components/SaleEditor";
@@ -54,6 +59,14 @@ export default async function VentesPage({
     if (!(error instanceof MarginsSetupError)) throw error;
     cardsNotice = error.message;
   }
+  // Port memorise : seulement pour pre-remplir « Dont frais de port »
+  let shipping: SaleShipping[] = [];
+  try {
+    shipping = await listSaleShipping(sales.map((s) => s.id));
+  } catch (error) {
+    if (!(error instanceof MarginsSetupError)) throw error;
+  }
+  const shippingOf = new Map(shipping.filter((r) => r.inGross).map((r) => [r.saleId, r.shippingCents]));
   const cards = new Map(
     (await loadPickerCards(items.map((i) => i.cardId))).map((c) => [c.cardId, c]),
   );
@@ -150,6 +163,7 @@ export default async function VentesPage({
                     label: s.label,
                     grossCents: s.grossCents,
                     feesCents: s.feesCents,
+                    shippingCents: shippingOf.get(s.id) ?? 0,
                     lines,
                     removed,
                   }}

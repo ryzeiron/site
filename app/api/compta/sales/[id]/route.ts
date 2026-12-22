@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/admin/auth";
 import { deleteSale, updateSale } from "@/lib/compta/db";
-import { deleteSaleStockRemovals, replaceSaleItems } from "@/lib/compta/db-margins";
+import { deleteSaleShipping, deleteSaleStockRemovals, replaceSaleItems } from "@/lib/compta/db-margins";
 import { ComptaSetupError, MarginsSetupError } from "@/lib/compta/errors";
-import { readSaleRequest, removeSaleStock } from "@/lib/compta/sale-save";
+import { readSaleRequest, removeSaleStock, saveSaleShipping } from "@/lib/compta/sale-save";
 
 export const runtime = "nodejs";
 
@@ -30,6 +30,7 @@ export async function PATCH(request: Request, { params }: Context) {
     if (!input.ok) return fail(input.error, input.status);
     const sale = await updateSale(id, input.fields);
     if (!sale) return fail("Vente introuvable.", 404);
+    await saveSaleShipping(id, input.shippingCents);
     if (input.items === null) return NextResponse.json({ sale });
     if (input.items.length === 0) {
       await ignoringSetup(() => replaceSaleItems(id, []));
@@ -52,6 +53,7 @@ export async function DELETE(_request: Request, { params }: Context) {
     await deleteSale(id);
     // Apres la vente : si sa suppression echoue, rien n'est oublie
     await ignoringSetup(() => deleteSaleStockRemovals(id));
+    await ignoringSetup(() => deleteSaleShipping(id));
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (error instanceof ComptaSetupError) return fail(error.message, 500);

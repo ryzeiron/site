@@ -13,6 +13,7 @@ const SHOWN = 100;
 
 type Preview = {
   sales: ImportedSale[];
+  suspects: string[];
   ignored: IgnoredLine[];
   hasDateColumn: boolean;
   defaultDate: string;
@@ -38,6 +39,7 @@ export default function SalesImport() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
+  const [addSuspects, setAddSuspects] = useState(false);
 
   async function send(action: "preview" | "apply"): Promise<Response | null> {
     const data = new FormData(formRef.current!);
@@ -51,6 +53,7 @@ export default function SalesImport() {
       return null;
     }
     data.set("action", action);
+    if (action === "apply" && addSuspects) data.set("addSuspects", "1");
     return fetch("/api/compta/sales/import", { method: "POST", body: data });
   }
 
@@ -67,19 +70,23 @@ export default function SalesImport() {
         inserted?: number;
         skipped?: number;
         linked?: number;
+        unticked?: number;
       } & Partial<Preview>;
       if (!res.ok) {
         setError(json.error ?? "Import impossible.");
         return;
       }
       if (action === "preview") {
+        setAddSuspects(false);
         setPreview(json as Preview);
       } else {
         const n = json.inserted ?? 0;
         const m = json.skipped ?? 0;
         const k = json.linked ?? 0;
         const cards = k > 0 ? `, ${k} ligne${k > 1 ? "s" : ""} reliée${k > 1 ? "s" : ""} à une carte` : "";
-        setDone(`${n} vente${n > 1 ? "s" : ""} ajoutée${n > 1 ? "s" : ""}, ${m} déjà importée${m > 1 ? "s" : ""}${cards}`);
+        const x = json.unticked ?? 0;
+        const u = x > 0 ? `, ${x} non ajoutée${x > 1 ? "s" : ""} (peut-être déjà importée${x > 1 ? "s" : ""})` : "";
+        setDone(`${n} vente${n > 1 ? "s" : ""} ajoutée${n > 1 ? "s" : ""}, ${m} déjà importée${m > 1 ? "s" : ""}${cards}${u}`);
         setWarning(json.warning ?? null);
         setPreview(null);
         formRef.current?.reset();
@@ -91,6 +98,9 @@ export default function SalesImport() {
       setBusy(false);
     }
   }
+
+  const suspects = new Set(preview?.suspects);
+  const toAdd = preview ? preview.totals.count - (addSuspects ? 0 : suspects.size) : 0;
 
   return (
     <div className="space-y-3">
@@ -178,7 +188,21 @@ export default function SalesImport() {
                   {preview.sales.slice(0, SHOWN).map((s) => (
                     <tr key={s.importKey} className="border-t border-white/10">
                       <td className="p-1">{frDate(s.date)}</td>
-                      <td className="p-1">{s.label}</td>
+                      <td className="p-1">
+                        {s.label}
+                        {s.shippingCents > 0 && (
+                          <span className="block text-violet-200/70">
+                            {s.shippingInGross
+                              ? `dont port ${formatCents(s.shippingCents)}`
+                              : `port ${formatCents(s.shippingCents)} non compté (${s.importKey.startsWith("whatnot:") ? "Whatnot" : "Autre"})`}
+                          </span>
+                        )}
+                        {suspects.has(s.importKey) && (
+                          <span className="block text-amber-200">
+                            Peut-être déjà importée avec une ancienne version — vérifie avant d&apos;ajouter
+                          </span>
+                        )}
+                      </td>
                       <td className="p-1">
                         {s.items.map((i) => `${i.cardId} (${i.variant}) × ${i.quantity}`).join(", ") || "—"}
                       </td>
@@ -208,14 +232,26 @@ export default function SalesImport() {
               </ul>
             </div>
           )}
+          {suspects.size > 0 && (
+            <div className="rounded-lg bg-amber-500/10 p-2 text-xs text-amber-100">
+              <p>
+                {suspects.size} ligne{suspects.size > 1 ? "s" : ""} peut-être déjà importée
+                {suspects.size > 1 ? "s" : ""} avec une ancienne version — vérifie avant d&apos;ajouter.
+              </p>
+              <label className="mt-1 flex items-center gap-2 font-semibold">
+                <input type="checkbox" checked={addSuspects} onChange={(e) => setAddSuspects(e.target.checked)} />
+                Ajouter quand même
+              </label>
+            </div>
+          )}
           {preview.totals.count > 0 && (
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || toAdd === 0}
               onClick={() => void run("apply")}
               className="rounded-full bg-emerald-600 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
             >
-              {busy ? "Ajout…" : `Ajouter ${preview.totals.count} vente${preview.totals.count > 1 ? "s" : ""}`}
+              {busy ? "Ajout…" : `Ajouter ${toAdd} vente${toAdd > 1 ? "s" : ""}`}
             </button>
           )}
         </div>

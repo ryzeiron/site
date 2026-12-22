@@ -257,6 +257,18 @@ export function deleteSale(id: string): Promise<void> {
   });
 }
 
+// Ventes d'un canal aux libelles donnes (detection des anciens imports)
+export function listSalesByLabels(channel: string, labels: string[]): Promise<SaleRow[]> {
+  if (labels.length === 0) return Promise.resolve([]);
+  return run(async () => {
+    const rows = await getDb()
+      .select()
+      .from(comptaSales)
+      .where(and(eq(comptaSales.channel, channel), inArray(comptaSales.label, labels)));
+    return rows.map(toSale);
+  });
+}
+
 // Reimport du meme fichier : import_key deja connue => ignoree.
 // created : les ventes reellement inserees, pour y rattacher les cartes
 export function insertImportedSales(

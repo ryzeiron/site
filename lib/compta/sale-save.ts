@@ -8,9 +8,11 @@ import {
   listSaleItems,
   listSaleStockRemovals,
   releaseSaleStockRemoval,
+  setSaleShipping,
 } from "./db-margins";
 import { MarginsSetupError } from "./errors";
 import { platformFeeCents } from "./platform-fees";
+import { parseCostInput } from "./purchase-form";
 import { parseSaleItems } from "./sale-form";
 import { parseSaleFields } from "./sales-import";
 import type { SaleInput, SaleItem, SaleItemInput } from "./types";
@@ -24,6 +26,7 @@ type SaleRequest =
       fields: Omit<SaleInput, "importKey">;
       items: SaleItemInput[] | null; // null : ne pas toucher aux cartes
       removeStock: boolean;
+      shippingCents: number | null; // null : ne pas toucher au port
     }
   | { ok: false; error: string; status: number };
 
@@ -55,6 +58,12 @@ export async function readSaleRequest(request: Request): Promise<SaleRequest> {
     }
   }
 
+  let shippingCents: number | null = null;
+  if (body.shipping !== undefined) {
+    shippingCents = get("shipping").trim() === "" ? 0 : parseCostInput(get("shipping"));
+    if (shippingCents === null) return fail("Frais de port invalides.");
+  }
+
   const fields = { ...parsed.fields };
   // Frais vides : commission du bareme (0 sans la migration 0024)
   if (get("fees").trim() === "") {
@@ -65,7 +74,19 @@ export async function readSaleRequest(request: Request): Promise<SaleRequest> {
       if (!(error instanceof MarginsSetupError)) throw error;
     }
   }
-  return { ok: true, fields, items, removeStock: body.removeStock === true };
+  return { ok: true, fields, items, removeStock: body.removeStock === true, shippingCents };
+}
+
+// Au mieux : la vente est deja enregistree, le port ne sert qu'au pre-remplissage
+export async function saveSaleShipping(saleId: string, shippingCents: number | null): Promise<void> {
+  if (shippingCents === null) return;
+  try {
+    await setSaleShipping(saleId, shippingCents);
+  } catch (error) {
+    if (!(error instanceof MarginsSetupError)) {
+      console.error("compta: frais de port non enregistres", saleId, error);
+    }
+  }
 }
 
 // Retire du stock ce qui ne l'a pas encore ete pour cette vente. Un echec

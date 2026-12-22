@@ -8,9 +8,10 @@ import type { PlatformFeeRule, SaleItemInput } from "./types";
 export type ImportedSale = {
   date: string; // YYYY-MM-DD ("" si le fichier n'a pas de date et aucune date par defaut)
   label: string;
-  grossCents: number; // articles + port - rembourse
+  grossCents: number; // articles (+ port sur Voggt) - rembourse
   feesCents: number;
   shippingCents: number;
+  shippingInGross: boolean; // false : port note mais pas compte dans le brut
   items: SaleItemInput[]; // cartes reconnues par le SKU
   feesFromFile: boolean; // false : frais a calculer avec le bareme
   orderId: string; // "" si le fichier n'en a pas
@@ -26,8 +27,11 @@ const ORDER = ["order id", "order number", "numero de commande", "n de commande"
 const SHIPPING = ["frais de port", "shipping", "shipping fee", "shipping price", "shipping cost", "shipping amount"];
 const REFUND = ["montant rembourse", "refunded amount"];
 const PAYMENT = ["statut de paiement", "payment status"];
+// Meme regle que lib/whatnot-sales.ts : nom exact, sinon en-tete qui contient
 const SKU = ["sku"];
-const QUANTITY = ["quantity", "quantite", "qty"];
+const QUANTITY = ["quantity", "quantite", "qty", "product quantity", "quantity sold", "quantite vendue"];
+const QUANTITY_PART = ["quantit", "qty"];
+const NOT_A_VALUE = /\b(cancel\w*|annul\w*|refund\w*|rembours\w*|status|statut|date)\b/;
 const PAID = new Set(["succes", "success", "paid", "paye", "payee", "complete", "completed", "reussi"]);
 const REFUND_WORDING = /(rembours|refund|annul|cancel)/;
 
@@ -56,6 +60,16 @@ function findColumn(headers: string[], names: string[], prefix?: { not?: RegExp 
   for (const name of [...names].sort((a, b) => b.length - a.length)) {
     const i = headers.findIndex((h) => h.startsWith(`${name} `) && !prefix.not?.test(h));
     if (i >= 0) return i;
+  }
+  return -1;
+}
+
+function findContaining(headers: string[], exact: string[], parts: string[]): number {
+  const i = findColumn(headers, exact);
+  if (i >= 0) return i;
+  for (const part of parts) {
+    const j = headers.findIndex((h) => h.includes(part) && !NOT_A_VALUE.test(h));
+    if (j >= 0) return j;
   }
   return -1;
 }
@@ -112,6 +126,18 @@ function skuItems(sku: string, quantity: string, amountCents: number): SaleItemI
   return [{ cardId: m[1], variant: m[2].toLowerCase(), quantity: q, unitPriceCents: Math.round(amountCents / q) }];
 }
 
+// "Ref : <cardId>:<variante>" ecrit dans la description par l'export Voggt du
+// site ; une variante coupee ("…") est refusee
+const REFERENCE = /R[ée]f\s*:\s*([^\s|:]+):([a-z][a-z0-9-]{0,30})(?![a-z0-9…-])/i;
+
+function referenceItems(cells: string[], amountCents: number): SaleItemInput[] {
+  for (const cell of cells) {
+    const m = REFERENCE.exec(cell.normalize("NFC"));
+    if (m) return [{ cardId: m[1], variant: m[2].toLowerCase(), quantity: 1, unitPriceCents: amountCents }];
+  }
+  return [];
+}
+
 function isCancelled(cells: string[], text: number[], flag: number[]): boolean {
   for (const i of text) {
     const v = norm(cells[i] ?? "");
@@ -164,8 +190,10 @@ export function mapSalesRows(
     orderExact >= 0 ? orderExact : findColumn(headers, ORDER, { not: /\b(date|status|statut)\b/ });
   const refundCol = findColumn(headers, REFUND, {});
   const paymentCol = findColumn(headers, PAYMENT, {});
-  const skuCol = findColumn(headers, SKU);
-  const quantityCol = findColumn(headers, QUANTITY);
+  const skuCol = findContaining(headers, SKU, SKU);
+  const quantityCol = findContaining(headers, QUANTITY, QUANTITY_PART);
+  // Montant Net de Voggt : le port est paye au vendeur. Ailleurs, non prouve
+  const shippingInGross = channel === "voggt";
   const statusText: number[] = [];
   const statusFlag: number[] = [];
   headers.forEach((h, i) => {
@@ -186,7 +214,7 @@ export function mapSalesRows(
     const port = shipping >= 0 ? parseOptionalMoney(cells[shipping] ?? "") : 0;
     const refunded = refundCol >= 0 ? parseOptionalMoney(cells[refundCol] ?? "") : 0;
     const readable = typeof amount === "number" && typeof port === "number" && typeof refunded === "number";
-    if (readable && refunded > 0 && refunded >= amount + port) {
+    if (readable && refunded > 0 && refunded >= amount + (shippingInGross ? port : 0)) {
       ignored.push({ line, reason: "Remboursée" });
       continue;
     }
@@ -210,6 +238,11 @@ export function mapSalesRows(
     }
     if (refunded === null) {
       ignored.push({ line, reason: "Remboursement illisible" });
+      continue;
+    }
+    const counted = shippingInGross ? port : 0;
+    if (amount + counted <= 0) {
+      ignored.push({ line, reason: "Montant nul" });
       continue;
     }
     const payment = paymentCol >= 0 ? norm(cells[paymentCol] ?? "") : "";
@@ -249,16 +282,18 @@ export function mapSalesRows(
           .digest("hex")}`;
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
+    const cardCents = Math.max(0, amount - refunded);
     sales.push({
       date,
       label,
-      grossCents: amount + port - refunded,
+      grossCents: amount + counted - refunded,
       feesCents: fees,
       shippingCents: port,
+      shippingInGross,
       items:
         skuCol >= 0
-          ? skuItems(cells[skuCol] ?? "", quantityCol >= 0 ? cells[quantityCol] ?? "" : "", Math.max(0, amount - refunded))
-          : [],
+          ? skuItems(cells[skuCol] ?? "", quantityCol >= 0 ? cells[quantityCol] ?? "" : "", cardCents)
+          : referenceItems(cells, cardCents),
       feesFromFile: feesCol >= 0,
       orderId,
       importKey: n === 1 ? base : `${base}#${n}`,
@@ -291,6 +326,46 @@ export function applyPlatformFees(
     });
   }
   return result;
+}
+
+export type ExistingSale = {
+  date: string;
+  label: string;
+  grossCents: number;
+  importKey: string | null;
+};
+
+const OLD_IMPORT_DAYS = 31;
+
+// Lignes peut-etre deja importees par l'ancienne version : ses cles etaient des
+// empreintes, son brut sans le port, sa date parfois celle du jour de l'import
+export function oldImportSuspects(
+  sales: ImportedSale[],
+  existing: ExistingSale[],
+  channel: Exclude<SalesChannel, "site">,
+): string[] {
+  const keys = new Set(existing.map((e) => e.importKey));
+  const old = existing.filter((e) => e.importKey !== null && !e.importKey.startsWith(`${channel}:order:`));
+  const suspects: string[] = [];
+  for (const sale of sales) {
+    if (keys.has(sale.importKey)) continue; // deja ignoree par l'import
+    const i = old.findIndex((e) => {
+      const days = (Date.parse(e.date) - Date.parse(sale.date)) / 86_400_000;
+      const low = sale.grossCents - (sale.shippingInGross ? sale.shippingCents : 0);
+      return (
+        e.label === sale.label &&
+        e.importKey !== sale.importKey &&
+        days >= 0 &&
+        days <= OLD_IMPORT_DAYS &&
+        e.grossCents >= low - 1 &&
+        e.grossCents <= sale.grossCents + 1
+      );
+    });
+    if (i < 0) continue;
+    old.splice(i, 1); // une ancienne vente ne signale qu'une ligne
+    suspects.push(sale.importKey);
+  }
+  return suspects;
 }
 
 type SaleFields = Pick<ImportedSale, "date" | "label" | "grossCents" | "feesCents">;

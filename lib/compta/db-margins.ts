@@ -4,9 +4,11 @@ import { getDb } from "@/lib/db/client";
 import {
   comptaExpenses,
   comptaOrderItems,
+  comptaOrderItemsChecked,
   comptaPlatformFees,
   comptaPurchaseLines,
   comptaSaleItems,
+  comptaSaleShipping,
   comptaSaleStockRemovals,
   comptaSales,
   orderAnalytics,
@@ -15,6 +17,7 @@ import {
 import { mergeOrderItems } from "./card-lines";
 import { isMissingTableError, MarginsSetupError } from "./errors";
 import type {
+  OrderCheck,
   OrderItem,
   OrderItemInput,
   PlatformFeeRule,
@@ -23,10 +26,12 @@ import type {
   PurchaseLineInput,
   SaleItem,
   SaleItemInput,
+  SaleShipping,
   SaleStockRemoval,
 } from "./types";
 
 export type {
+  OrderCheck,
   OrderItem,
   OrderItemInput,
   PlatformFeeRule,
@@ -35,6 +40,7 @@ export type {
   PurchaseLineInput,
   SaleItem,
   SaleItemInput,
+  SaleShipping,
   SaleStockRemoval,
 } from "./types";
 
@@ -121,6 +127,75 @@ export function saveOrderItems(sessionId: string, items: OrderItemInput[]): Prom
     }
     // Deux chargements en meme temps : la contrainte unique ne doit pas lever
     await db.batch([remove, db.insert(comptaOrderItems).values(rows).onConflictDoNothing()]);
+  });
+}
+
+// --- Commandes deja analysees ---
+
+export function listOrderChecks(sessionIds: string[]): Promise<OrderCheck[]> {
+  if (sessionIds.length === 0) return Promise.resolve([]);
+  return run(() =>
+    getDb()
+      .select()
+      .from(comptaOrderItemsChecked)
+      .where(inArray(comptaOrderItemsChecked.stripeSessionId, sessionIds)),
+  );
+}
+
+export function saveOrderCheck(check: OrderCheck): Promise<void> {
+  return run(async () => {
+    const { cardLines, unpricedLines } = check;
+    await getDb()
+      .insert(comptaOrderItemsChecked)
+      .values(check)
+      .onConflictDoUpdate({
+        target: comptaOrderItemsChecked.stripeSessionId,
+        set: { cardLines, unpricedLines, checkedAt: new Date() },
+      });
+  });
+}
+
+// --- Frais de port des ventes hors site ---
+
+export function listSaleShipping(saleIds: string[]): Promise<SaleShipping[]> {
+  if (saleIds.length === 0) return Promise.resolve([]);
+  return run(() =>
+    getDb().select().from(comptaSaleShipping).where(inArray(comptaSaleShipping.saleId, saleIds)),
+  );
+}
+
+// Ventes neuves (import) : une seule insertion
+export function insertSaleShipping(rows: SaleShipping[]): Promise<void> {
+  if (rows.length === 0) return Promise.resolve();
+  return run(async () => {
+    await getDb().insert(comptaSaleShipping).values(rows).onConflictDoNothing();
+  });
+}
+
+// Saisie manuelle : le port saisi est compris dans le montant. Un champ vide
+// garde le port seulement note par l'import (hors montant)
+export function setSaleShipping(saleId: string, shippingCents: number): Promise<void> {
+  return run(async () => {
+    const db = getDb();
+    if (shippingCents <= 0) {
+      await db
+        .delete(comptaSaleShipping)
+        .where(and(eq(comptaSaleShipping.saleId, saleId), eq(comptaSaleShipping.inGross, true)));
+      return;
+    }
+    await db
+      .insert(comptaSaleShipping)
+      .values({ saleId, shippingCents, inGross: true })
+      .onConflictDoUpdate({
+        target: comptaSaleShipping.saleId,
+        set: { shippingCents, inGross: true },
+      });
+  });
+}
+
+export function deleteSaleShipping(saleId: string): Promise<void> {
+  return run(async () => {
+    await getDb().delete(comptaSaleShipping).where(eq(comptaSaleShipping.saleId, saleId));
   });
 }
 

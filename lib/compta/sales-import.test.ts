@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyPlatformFees, mapSalesRows } from "./sales-import";
+import { applyPlatformFees, mapSalesRows, oldImportSuspects, type ExistingSale } from "./sales-import";
 
 test("maps French columns and decimal comma", () => {
   const r = mapSalesRows([["Date de commande", "Titre", "Prix de vente", "Frais", "Numéro de commande"],
     ["05/12/2026", "Pikachu 025", "12,50 €", "1,20", "A1"]], "whatnot");
-  assert.deepEqual(r.sales[0], { date: "2026-12-05", label: "Pikachu 025", grossCents: 1250, feesCents: 120, shippingCents: 0, items: [], feesFromFile: true, orderId: "A1", importKey: "whatnot:order:A1:Pikachu 025" });
+  assert.deepEqual(r.sales[0], { date: "2026-12-05", label: "Pikachu 025", grossCents: 1250, feesCents: 120, shippingCents: 0, shippingInGross: false, items: [], feesFromFile: true, orderId: "A1", importKey: "whatnot:order:A1:Pikachu 025" });
 });
 test("same file twice gives the same keys", () => {
   const rows = [["Title", "Total"], ["Card", "3"], ["Card", "3"]];
@@ -86,6 +86,7 @@ test("real Voggt export: date, order id, shipping and commission", () => {
     grossCents: 21100,
     feesCents: 536,
     shippingCents: 500,
+    shippingInGross: true,
     items: [],
     feesFromFile: true,
     orderId: "10665238",
@@ -125,7 +126,8 @@ test("Whatnot SKU links the card, invalid SKU keeps the line", () => {
     ["B", "pas un sku", "1", "4", ""],
     ["C", "me06-002:base", "", "4", ""]], "whatnot");
   assert.deepEqual(r.sales[0].items, [{ cardId: "me06-001", variant: "reverse", quantity: 2, unitPriceCents: 350 }]);
-  assert.equal(r.sales[0].grossCents, 1000);
+  assert.equal(r.sales[0].grossCents, 700);
+  assert.deepEqual([r.sales[0].shippingCents, r.sales[0].shippingInGross], [300, false]);
   assert.deepEqual(r.sales[1].items, []);
   assert.equal(r.sales[1].grossCents, 400);
   assert.deepEqual(r.sales[2].items, [{ cardId: "me06-002", variant: "base", quantity: 1, unitPriceCents: 400 }]);
@@ -172,9 +174,69 @@ test("unpaid stays ignored, even with a partial refund", () => {
   }
 });
 test("partial refund lowers the card unit price, never below zero", () => {
-  const price = (refund: string) =>
+  const run = (refund: string, channel: "whatnot" | "voggt") =>
     mapSalesRows([["Title", "SKU", "Quantity", "Price", "Shipping", "Refunded amount"],
-      ["A", "me06-001:base", "2", "7", "3", refund]], "whatnot").sales[0].items[0].unitPriceCents;
+      ["A", "me06-001:base", "2", "7", "3", refund]], channel);
+  const price = (refund: string) => run(refund, "voggt").sales[0].items[0].unitPriceCents;
   assert.equal(price("1"), 300);
   assert.equal(price("9"), 0);
+  // hors Voggt le port ne compte pas : rembourser plus que l'article = remboursee
+  assert.equal(run("9", "whatnot").ignored[0].reason, "Remboursée");
+});
+
+test("shipping is added to the gross on Voggt only", () => {
+  const rows = [["Montant", "Frais de port"], ["10", "3"]];
+  for (const channel of ["whatnot", "autre"] as const) {
+    const s = mapSalesRows(rows, channel, { defaultDate: "2026-12-01" }).sales[0];
+    assert.deepEqual([s.grossCents, s.shippingCents, s.shippingInGross], [1000, 300, false]);
+  }
+  assert.equal(mapSalesRows(rows, "voggt", { defaultDate: "2026-12-01" }).sales[0].grossCents, 1300);
+});
+test("outside Voggt: a free item with paid shipping is ignored, refunds compare to the item price", () => {
+  const rows = [["Montant", "Frais de port", "Montant remboursé"], ["0", "3", ""], ["10", "3", "10"]];
+  const r = mapSalesRows(rows, "whatnot", { defaultDate: "2026-12-01" });
+  assert.equal(r.sales.length, 0);
+  assert.deepEqual(r.ignored.map((i) => i.reason), ["Montant nul", "Remboursée"]);
+});
+
+test("SKU and quantity columns matched by contains", () => {
+  const r = mapSalesRows([["Title", "Product SKU", "Quantity Sold", "Price"], ["A", "me06-001:base", "2", "7"]], "whatnot");
+  assert.deepEqual(r.sales[0].items, [{ cardId: "me06-001", variant: "base", quantity: 2, unitPriceCents: 350 }]);
+});
+
+const DESCRIPTION = "Carte Pokémon Pikachu 025/165 | Série : 151 (MEW) | Rareté : Reverse | Langue : Français | Boutique : pokedel62.fr | Réf : me06-001:reverse";
+test("card reference read from the description when there is no SKU column", () => {
+  const r = mapSalesRows([["Item", "Description", "Montant", "Frais de port", "Montant remboursé"],
+    ["Pikachu", DESCRIPTION, "5", "3", "1"],
+    ["Ref sans accent", "ref:me06-002:Base | suite", "4", "", ""],
+    ["Sans ref", "vu en live", "4", "", ""]], "voggt", { defaultDate: "2026-12-01" });
+  assert.deepEqual(r.sales[0].items, [{ cardId: "me06-001", variant: "reverse", quantity: 1, unitPriceCents: 400 }]);
+  assert.deepEqual(r.sales[1].items, [{ cardId: "me06-002", variant: "base", quantity: 1, unitPriceCents: 400 }]);
+  assert.deepEqual(r.sales[2].items, []);
+});
+test("a truncated reference is ignored", () => {
+  const r = mapSalesRows([["Item", "Description", "Montant"], ["A", "Réf : me06-001:rever…", "5"]], "voggt");
+  assert.deepEqual(r.sales[0].items, []);
+});
+
+test("lines maybe imported with the old version are flagged once", () => {
+  const { sales } = voggt(...VOGGT_ROWS);
+  const old = (patch: Partial<ExistingSale>): ExistingSale => ({
+    date: "2026-12-21", label: "lot Elkebab746", grossCents: 20600, importKey: "voggt:abc", ...patch,
+  });
+  const flagged = (existing: ExistingSale[]) => oldImportSuspects(sales, existing, "voggt");
+  const key = sales[0].importKey;
+  assert.deepEqual(flagged([old({})]), [key]); // ancien brut sans le port
+  assert.deepEqual(flagged([old({ grossCents: 21100 })]), [key]);
+  assert.deepEqual(flagged([old({ date: "2026-12-30" })]), [key]); // datee du jour de l'ancien import
+  assert.deepEqual(flagged([old({ date: "2026-12-20" })]), []);
+  assert.deepEqual(flagged([old({ date: "2027-03-01" })]), []);
+  assert.deepEqual(flagged([old({ grossCents: 5000 })]), []);
+  assert.deepEqual(flagged([old({ label: "autre" })]), []);
+  assert.deepEqual(flagged([old({ importKey: null })]), []); // saisie a la main
+  assert.deepEqual(flagged([old({ importKey: "voggt:order:1:lot Elkebab746" })]), []);
+  // deja importee avec la nouvelle cle : ignoree par l'import, pas signalee
+  assert.deepEqual(flagged([old({}), old({ importKey: key })]), []);
+  const twice = [sales[0], { ...sales[0], importKey: `${key}#2` }];
+  assert.deepEqual(oldImportSuspects(twice, [old({})], "voggt"), [key]);
 });

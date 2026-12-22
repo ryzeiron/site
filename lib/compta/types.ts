@@ -110,3 +110,9 @@ export type PlatformFeeRule = {
   fixedCents: number; // par commande
 };
 export type PlatformFeeRuleInput = Omit<PlatformFeeRule, "id">;
+
+// Frais de port d'une vente de live ; inGross : compris dans le montant brut
+export type SaleShipping = { saleId: string; shippingCents: number; inGross: boolean };
+
+// Commande du site dont les metadonnees ont ete lues
+export type OrderCheck = { stripeSessionId: string; cardLines: number; unpricedLines: number };

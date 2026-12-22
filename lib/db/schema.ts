@@ -489,3 +489,16 @@ export const comptaPlatformFees = pgTable(
   },
   (t) => [unique("compta_platform_fees_channel_start_uq").on(t.channel, t.startDate)],
 );
+
+export const comptaSaleShipping = pgTable("compta_sale_shipping", {
+  saleId: text("sale_id").primaryKey(),
+  shippingCents: integer("shipping_cents").notNull(),
+  inGross: boolean("in_gross").notNull().default(true),
+});
+
+export const comptaOrderItemsChecked = pgTable("compta_order_items_checked", {
+  stripeSessionId: text("stripe_session_id").primaryKey(),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+  cardLines: integer("card_lines").notNull(),
+  unpricedLines: integer("unpriced_lines").notNull().default(0),
+});

@@ -37,6 +37,21 @@ CREATE TABLE IF NOT EXISTS "compta_sale_stock_removals" (
   PRIMARY KEY ("sale_id", "card_id", "variant")
 );
 
+-- Frais de port des ventes hors site (in_gross : compris dans le montant)
+CREATE TABLE IF NOT EXISTS "compta_sale_shipping" (
+  "sale_id" text PRIMARY KEY NOT NULL,
+  "shipping_cents" integer NOT NULL,
+  "in_gross" boolean DEFAULT true NOT NULL
+);
+
+-- Commandes du site deja analysees (avec ou sans carte)
+CREATE TABLE IF NOT EXISTS "compta_order_items_checked" (
+  "stripe_session_id" text PRIMARY KEY NOT NULL,
+  "checked_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "card_lines" integer NOT NULL,
+  "unpriced_lines" integer DEFAULT 0 NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS "compta_platform_fees" (
   "id" text PRIMARY KEY NOT NULL,
   "channel" text NOT NULL,
