@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   fromRows,
   lotError,
+  newFormLine,
   parseCostInput,
   splitFormLines,
   toRows,
@@ -48,4 +49,12 @@ test("relecture : le reste d'arrondi revient sur une seule ligne", () => {
     { ...card, quantity: 2, unitCostCents: 33 },
   ];
   assert.equal(fromRows(distinct).length, 2);
+});
+test("nouvelles lignes : identifiants uniques sans compteur dans le composant", () => {
+  // Deux ajouts avant/apres un remontage de l'editeur : meme appel, aucun etat local
+  const card = { cardId: "a", variant: "base", sitePriceCents: null };
+  const first = newFormLine(card);
+  const second = newFormLine(card);
+  assert.notEqual(first.uid, second.uid);
+  assert.deepEqual([second.quantity, second.cost, second.extraCost], ["1", "", null]);
 });

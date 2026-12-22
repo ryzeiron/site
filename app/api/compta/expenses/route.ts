@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/admin/auth";
 import { createExpense, deleteExpense } from "@/lib/compta/db";
-import { listPurchaseLines, replacePurchaseLines } from "@/lib/compta/db-margins";
+import {
+  deletePurchaseLines,
+  listPurchaseLines,
+  replacePurchaseLines,
+} from "@/lib/compta/db-margins";
 import { ComptaSetupError, MarginsSetupError } from "@/lib/compta/errors";
 import {
   MAX_RECEIPT_BYTES,
@@ -72,7 +76,8 @@ export async function POST(request: Request) {
       try {
         await replacePurchaseLines(expense.id, lines);
       } catch (error) {
-        // Pas de depense sans ses cartes
+        // Ni depense sans ses cartes, ni lignes orphelines (au mieux)
+        await deletePurchaseLines(expense.id).catch(() => {});
         await deleteExpense(expense.id);
         throw error;
       }

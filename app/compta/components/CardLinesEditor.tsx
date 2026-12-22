@@ -1,9 +1,9 @@
 "use client";
 
-import { useRef } from "react";
 import type { PickerCard } from "@/lib/compta/card-search";
 import {
   centsToInput,
+  newFormLine,
   parseCostInput,
   splitFormLines,
   toRows,
@@ -30,21 +30,18 @@ export default function CardLinesEditor({
   state: CardLinesState;
   onChange(state: CardLinesState): void;
 }) {
-  const nextId = useRef(0);
   const { lines, lotOn, lotTotal } = state;
 
   function add(card: PickerCard, variantKey: string) {
     const variant = card.variants.find((v) => v.key === variantKey);
     const line: EditorLine = {
-      uid: `new-${nextId.current++}`,
-      cardId: card.cardId,
-      variant: variantKey,
+      ...newFormLine({
+        cardId: card.cardId,
+        variant: variantKey,
+        sitePriceCents: variant?.sitePriceCents ?? null,
+      }),
       name: card.name,
       variantLabel: variant?.label ?? variantKey,
-      sitePriceCents: variant?.sitePriceCents ?? null,
-      quantity: "1",
-      cost: "",
-      extraCost: null,
     };
     onChange(resplit({ ...state, lines: [...lines, line] }));
   }

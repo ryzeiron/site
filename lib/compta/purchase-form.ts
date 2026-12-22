@@ -16,6 +16,13 @@ export type FormLine = {
 
 export type SavedLine = PurchaseLineInput & { extraCostCents?: number };
 
+// Nouvelle ligne : uid aleatoire, l'editeur peut etre demonte puis remonte
+export function newFormLine(
+  card: Pick<FormLine, "cardId" | "variant" | "sitePriceCents">,
+): FormLine {
+  return { ...card, uid: crypto.randomUUID(), quantity: "1", cost: "", extraCost: null };
+}
+
 export function parseQuantity(value: string): number | null {
   const n = /^\d{1,3}$/.test(value.trim()) ? Number(value) : 0;
   return n >= 1 ? n : null;
