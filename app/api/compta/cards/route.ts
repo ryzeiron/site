@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
 
 const MAX_RESULTS = 20;
 const MAX_IDS = 50;
+const MAX_QUERY = 100;
 
 // Recherche (?q=) ou relecture de cartes deja choisies (?ids=)
 export async function GET(request: Request) {
@@ -19,7 +20,7 @@ export async function GET(request: Request) {
   }
   const params = new URL(request.url).searchParams;
   const idsParam = params.get("ids");
-  const query = (params.get("q") ?? "").trim();
+  const query = (params.get("q") ?? "").trim().slice(0, MAX_QUERY);
 
   if (idsParam === null && query.length < 2) {
     return NextResponse.json({ cards: [] });

@@ -39,3 +39,19 @@ export function carryStockRemoved(
     return rows;
   });
 }
+
+// Ce qu'il reste a retirer du stock du site, par carte + variante
+export function stockToRemove(
+  items: { id: string; cardId: string; variant: string; quantity: number; stockRemoved: boolean }[],
+): { cardId: string; variant: string; quantity: number; itemIds: string[] }[] {
+  const groups = new Map<string, { cardId: string; variant: string; quantity: number; itemIds: string[] }>();
+  for (const { id, cardId, variant, quantity, stockRemoved } of items) {
+    if (stockRemoved) continue;
+    const key = lineKey({ cardId, variant });
+    const group = groups.get(key) ?? { cardId, variant, quantity: 0, itemIds: [] };
+    group.quantity += quantity;
+    group.itemIds.push(id);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}

@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/admin/auth";
-import { createSale } from "@/lib/compta/db";
+import { createSale, deleteSale } from "@/lib/compta/db";
+import { replaceSaleItems } from "@/lib/compta/db-margins";
 import { ComptaSetupError } from "@/lib/compta/errors";
-import { parseSaleFields } from "@/lib/compta/sales-import";
+import { readSaleRequest, removeSaleStock } from "@/lib/compta/sale-save";
 
 export const runtime = "nodejs";
 
@@ -10,20 +11,25 @@ function fail(error: string, status = 400) {
   return NextResponse.json({ error }, { status });
 }
 
-// Saisie manuelle d'une vente de live
+// Saisie manuelle d'une vente de live, avec ses cartes
 export async function POST(request: Request) {
   if (!(await isAdmin())) return fail("Non autorisé.", 401);
-  let body: Record<string, unknown>;
   try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
-    return fail("Requête invalide.");
-  }
-  const parsed = parseSaleFields((n) => String(body?.[n] ?? ""));
-  if (!parsed.ok) return fail(parsed.error);
-  try {
-    const sale = await createSale({ ...parsed.fields, importKey: null });
-    return NextResponse.json({ sale });
+    const input = await readSaleRequest(request);
+    if (!input.ok) return fail(input.error, input.status);
+    const sale = await createSale({ ...input.fields, importKey: null });
+    if (!input.items?.length) return NextResponse.json({ sale });
+
+    let rows;
+    try {
+      rows = await replaceSaleItems(sale.id, input.items);
+    } catch (error) {
+      // Pas de vente sans ses cartes (la re-saisie ne doit pas doubler)
+      await deleteSale(sale.id);
+      throw error;
+    }
+    const stock = input.removeStock ? await removeSaleStock(rows) : undefined;
+    return NextResponse.json({ sale, stock });
   } catch (error) {
     if (error instanceof ComptaSetupError) return fail(error.message, 500);
     throw error;

@@ -239,6 +239,18 @@ export function createSale(input: SaleInput): Promise<SaleRow> {
   });
 }
 
+// importKey est conservee ; null si la vente n'existe plus
+export function updateSale(id: string, input: Omit<SaleInput, "importKey">): Promise<SaleRow | null> {
+  return run(async () => {
+    const [row] = await getDb()
+      .update(comptaSales)
+      .set(input)
+      .where(eq(comptaSales.id, id))
+      .returning();
+    return row ? toSale(row) : null;
+  });
+}
+
 export function deleteSale(id: string): Promise<void> {
   return run(async () => {
     await getDb().delete(comptaSales).where(eq(comptaSales.id, id));

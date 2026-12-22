@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeSearch, searchCards, type SearchEntry } from "./card-search";
+import { cleanSaleTitle, normalizeSearch, searchCards, type SearchEntry } from "./card-search";
 
 const entry = (id: string, name: string, number: string, extra: Partial<SearchEntry> = {}): SearchEntry => ({
   id,
@@ -50,4 +50,27 @@ test("nom exact, puis debut de nom, puis le reste", () => {
 test("la limite s'applique apres le classement", () => {
   const entries = [entry("a", "Mewtwo", "001/193"), entry("b", "Mew", "002/193")];
   assert.deepEqual(ids(entries, "mew", 1), ["b"]);
+});
+
+test("numero sans zeros de tete : 24/73 trouve 024/073", () => {
+  const entries = [entry("a", "Palkia", "024/073"), entry("b", "Palkia", "124/173")];
+  assert.deepEqual(ids(entries, "palkia 24/73"), ["a"]);
+  assert.deepEqual(ids(entries, "24/73"), ["a"]);
+  assert.deepEqual(ids(entries, "024/073"), ["a"]);
+  assert.deepEqual(ids(entries, "24"), ["a", "b"]);
+  assert.deepEqual(ids([entry("c", "Dracaufeu", "TG03/TG30")], "tg3/tg30"), ["c"]);
+});
+
+test("cleanSaleTitle garde le nom et le numero", () => {
+  const q = cleanSaleTitle("SL3.5 - Palkia reverse 24/73 SL legendes brillantes");
+  assert.equal(q, "palkia 24/73");
+  assert.equal(cleanSaleTitle("EV02 BLOC EX - Dracaufeu holo stamp"), "dracaufeu");
+  assert.equal(cleanSaleTitle("24/73 Palkia"), "24/73 palkia");
+  assert.equal(cleanSaleTitle("Lot Évoli 151"), "evoli 151");
+  assert.equal(cleanSaleTitle("lot - SL"), "");
+});
+
+test("le titre nettoye retrouve la carte", () => {
+  const entries = [entry("a", "Palkia", "024/073", { serieName: "Légendes Brillantes" })];
+  assert.deepEqual(ids(entries, cleanSaleTitle("SL3.5 - Palkia reverse 24/73 SL legendes brillantes")), ["a"]);
 });

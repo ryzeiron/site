@@ -1,12 +1,17 @@
 import { redirect } from "next/navigation";
 import { isAdmin } from "@/lib/admin/auth";
 import { listSales } from "@/lib/compta/db";
-import { ComptaSetupError } from "@/lib/compta/errors";
+import { listPlatformFeeRules, listSaleItems } from "@/lib/compta/db-margins";
+import { ComptaSetupError, MarginsSetupError } from "@/lib/compta/errors";
 import { channelLabel } from "@/lib/compta/categories";
 import { formatCents } from "@/lib/compta/money";
-import type { SaleRow } from "@/lib/compta/types";
+import { loadPickerCards } from "@/lib/compta/picker-cards";
+import { centsToInput } from "@/lib/compta/purchase-form";
+import { savedSaleLines } from "@/lib/compta/sale-form";
+import type { PlatformFeeRule, SaleItem, SaleRow } from "@/lib/compta/types";
 import DeleteSaleButton from "../components/DeleteSaleButton";
 import MonthPicker, { monthLabel, resolveMonth } from "../components/MonthPicker";
+import SaleEditor from "../components/SaleEditor";
 import SaleForm from "../components/SaleForm";
 import SalesImport from "../components/SalesImport";
 import SetupNotice from "../components/SetupNotice";
@@ -33,6 +38,53 @@ export default async function VentesPage({
     throw error;
   }
 
+  // Sans la migration 0024 la page reste utilisable, sans les cartes
+  let items: SaleItem[] = [];
+  let rules: PlatformFeeRule[] = [];
+  let cardsNotice: string | null = null;
+  try {
+    [items, rules] = await Promise.all([
+      listSaleItems(sales.map((s) => s.id)),
+      listPlatformFeeRules(),
+    ]);
+  } catch (error) {
+    if (!(error instanceof MarginsSetupError)) throw error;
+    cardsNotice = error.message;
+  }
+  const cards = new Map(
+    (await loadPickerCards(items.map((i) => i.cardId))).map((c) => [c.cardId, c]),
+  );
+  const nameOf = (cardId: string) => cards.get(cardId)?.name ?? cardId;
+  const variantOf = (l: { cardId: string; variant: string }) =>
+    cards.get(l.cardId)?.variants.find((v) => v.key === l.variant);
+
+  // Lignes du formulaire d'une vente, triees par nom
+  function editorData(saleId: string) {
+    const own = items.filter((i) => i.saleId === saleId);
+    own.sort(
+      (a, b) =>
+        nameOf(a.cardId).localeCompare(nameOf(b.cardId), "fr") || a.variant.localeCompare(b.variant),
+    );
+    const removed: Record<string, number> = {};
+    for (const i of own) {
+      if (!i.stockRemoved) continue;
+      const key = `${i.cardId}:${i.variant}`;
+      removed[key] = (removed[key] ?? 0) + i.quantity;
+    }
+    const lines = savedSaleLines(own).map((l, index) => ({
+      uid: `${saleId}-${index}`,
+      cardId: l.cardId,
+      variant: l.variant,
+      quantity: String(l.quantity),
+      cost: centsToInput(l.unitPriceCents),
+      extraCost: l.extraPriceCents === undefined ? null : centsToInput(l.extraPriceCents),
+      sitePriceCents: variantOf(l)?.sitePriceCents ?? null,
+      name: nameOf(l.cardId),
+      variantLabel: variantOf(l)?.label ?? l.variant,
+    }));
+    return { lines, removed };
+  }
+
   const gross = sales.reduce((s, x) => s + x.grossCents, 0);
   const fees = sales.reduce((s, x) => s + x.feesCents, 0);
 
@@ -45,7 +97,7 @@ export default async function VentesPage({
 
       <section className="rounded-2xl border border-white/10 bg-white/5 p-4">
         <h2 className="mb-3 text-sm font-bold text-fuchsia-200">Nouvelle vente de live</h2>
-        <SaleForm />
+        <SaleForm rules={rules} cardsNotice={cardsNotice} />
       </section>
 
       <section className="rounded-2xl border border-white/10 bg-white/5 p-4">
@@ -60,19 +112,52 @@ export default async function VentesPage({
         </p>
         {sales.length === 0 && <p className="text-sm text-white/60">Aucune vente de live ce mois-ci.</p>}
         <ul className="space-y-2">
-          {sales.map((s) => (
-            <li key={s.id} className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-3">
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold">{s.label}</span>
-                <span className="block truncate text-xs text-violet-200/70">
-                  {frDate(s.date)} · {channelLabel(s.channel)}
-                  {s.feesCents > 0 && ` · frais ${formatCents(s.feesCents)}`}
-                </span>
-              </span>
-              <span className="font-bold tabular-nums">{formatCents(s.grossCents)}</span>
-              <DeleteSaleButton id={s.id} />
-            </li>
-          ))}
+          {sales.map((s) => {
+            const { lines, removed } = editorData(s.id);
+            return (
+              <li key={s.id} className="rounded-2xl border border-white/10 bg-white/5 p-3">
+                <div className="flex items-center gap-3">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold">{s.label}</span>
+                    <span className="block truncate text-xs text-violet-200/70">
+                      {frDate(s.date)} · {channelLabel(s.channel)}
+                      {s.feesCents > 0 && ` · frais ${formatCents(s.feesCents)}`}
+                    </span>
+                  </span>
+                  <span className="font-bold tabular-nums">{formatCents(s.grossCents)}</span>
+                  <DeleteSaleButton id={s.id} />
+                </div>
+                {lines.length > 0 && (
+                  <ul className="mt-2 space-y-1 border-t border-white/10 pt-2 text-xs text-violet-200/80">
+                    {lines.map((l) => (
+                      <li key={l.uid} className="flex justify-between gap-3">
+                        <span className="min-w-0 truncate">
+                          {l.name} · {l.variantLabel}
+                        </span>
+                        <span className="shrink-0 tabular-nums">
+                          {l.quantity} × {l.cost} €
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <SaleEditor
+                  sale={{
+                    id: s.id,
+                    date: s.date,
+                    channel: s.channel,
+                    label: s.label,
+                    grossCents: s.grossCents,
+                    feesCents: s.feesCents,
+                    lines,
+                    removed,
+                  }}
+                  rules={rules}
+                  cardsNotice={cardsNotice}
+                />
+              </li>
+            );
+          })}
         </ul>
       </section>
     </div>
