@@ -4,13 +4,32 @@ import type { PurchaseLine } from "./types";
 export type LotLine = { key: string; quantity: number; sitePriceCents: number | null };
 export type LotRow = { key: string; quantity: number; unitCostCents: number };
 
-// Repartit le prix d'un lot au prorata (prix du site x quantite), a parts egales
-// par carte si aucun prix. La somme quantite x cout des lignes vaut toujours le
+// Les appelants valident avant : ici on refuse plutot que de produire des NaN
+function assertQuantity(quantity: number): void {
+  if (!Number.isInteger(quantity) || quantity < 1) {
+    throw new Error("Quantité invalide : un entier d'au moins 1 est attendu.");
+  }
+}
+
+// Repartit le prix d'un lot au prorata (prix du site x quantite). Une carte sans
+// prix pese le prix unitaire moyen des cartes qui en ont un (jamais un cout de 0) ;
+// parts egales par carte si aucun prix. La somme quantite x cout des lignes vaut toujours le
 // total : une ligne non divisible est rendue en deux (la derniere carte prend le reste).
 export function splitLot(totalCents: number, lines: LotLine[]): LotRow[] {
   if (lines.length === 0) return [];
-  const priced = lines.map((l) => (l.sitePriceCents ?? 0) * l.quantity);
-  const weights = priced.some((w) => w > 0) ? priced : lines.map((l) => l.quantity);
+  let pricedCents = 0;
+  let pricedQuantity = 0;
+  for (const l of lines) {
+    assertQuantity(l.quantity);
+    if (!l.sitePriceCents) continue;
+    pricedCents += l.sitePriceCents * l.quantity;
+    pricedQuantity += l.quantity;
+  }
+  // Poids multiplies par pricedQuantity pour rester en nombres entiers
+  const weights = lines.map((l) => {
+    if (pricedQuantity === 0) return l.quantity;
+    return l.quantity * (l.sitePriceCents ? l.sitePriceCents * pricedQuantity : pricedCents);
+  });
   const weightSum = weights.reduce((a, b) => a + b, 0);
   const shares = weights.map((w) => Math.floor((totalCents * w) / weightSum));
   // Reste d'arrondi sur la ligne la plus chere (la premiere en cas d'egalite)
@@ -36,6 +55,7 @@ const cardKey = (l: { cardId: string; variant: string }) => `${l.cardId}:${l.var
 export function averageCosts(lines: PurchaseLine[]): Map<string, AverageCost> {
   const sums = new Map<string, { quantity: number; totalCents: number }>();
   for (const line of lines) {
+    assertQuantity(line.quantity);
     const prev = sums.get(cardKey(line)) ?? { quantity: 0, totalCents: 0 };
     sums.set(cardKey(line), {
       quantity: prev.quantity + line.quantity,

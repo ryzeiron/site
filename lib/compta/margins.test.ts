@@ -117,3 +117,33 @@ test("stock value at cost never goes below zero", () => {
   const soldQty = new Map([["x:base", 1], ["y:base", 4], ["z:base", 2]]);
   assert.equal(stockValueAtCost(purchased, soldQty), 400);
 });
+
+test("lot split: unpriced card weighs the average priced unit", () => {
+  const rows = splitLot(1000, [
+    { key: "a", quantity: 1, sitePriceCents: 500 },
+    { key: "b", quantity: 1, sitePriceCents: null },
+  ]);
+  assert.deepEqual(rows, [
+    { key: "a", quantity: 1, unitCostCents: 500 },
+    { key: "b", quantity: 1, unitCostCents: 500 },
+  ]);
+  assert.equal(total(rows), 1000);
+});
+
+test("lot split: mixed prices with quantities", () => {
+  const rows = splitLot(900, [
+    { key: "a", quantity: 2, sitePriceCents: 300 },
+    { key: "b", quantity: 1, sitePriceCents: 0 },
+  ]);
+  assert.deepEqual(rows, [
+    { key: "a", quantity: 2, unitCostCents: 300 },
+    { key: "b", quantity: 1, unitCostCents: 300 },
+  ]);
+});
+
+test("invalid quantity throws instead of producing NaN", () => {
+  for (const quantity of [0, -1, 1.5, NaN]) {
+    assert.throws(() => splitLot(1000, [{ key: "a", quantity, sitePriceCents: 500 }]), /Quantité invalide/);
+    assert.throws(() => averageCosts([line("x", "base", quantity, 200)]), /Quantité invalide/);
+  }
+});
