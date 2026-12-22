@@ -144,3 +144,37 @@ test("computed commission: fixed fee once per order, shares sum exactly", () => 
 test("computed commission never replaces the file commission", () => {
   assert.deepEqual(applyPlatformFees(voggt(...VOGGT_ROWS).sales, RULES, "voggt").map((s) => s.feesCents), [536, 47]);
 });
+
+test("partial refund is kept net whatever the refund wording", () => {
+  const probes: Record<string, string>[] = [
+    { "Statut de paiement": "Partiellement remboursé" },
+    { "Statut de paiement": "Remboursé partiellement" },
+    { "Statut de l'envoi": "Remboursée" },
+  ];
+  for (const probe of probes) {
+    const r = voggt(variant({ "Montant remboursé": "10", ...probe }));
+    assert.deepEqual(r.ignored, [], JSON.stringify(probe));
+    assert.equal(r.sales[0].grossCents, 20100);
+  }
+});
+test("full refund with refund wording is ignored as refunded", () => {
+  const r = voggt(variant({ "Montant remboursé": "211", "Statut de paiement": "Remboursé", "Statut de l'envoi": "Annulée" }));
+  assert.equal(r.sales.length, 0);
+  assert.equal(r.ignored[0].reason, "Remboursée");
+});
+test("unpaid stays ignored, even with a partial refund", () => {
+  for (const status of ["échec", "failed", "pending", "En attente", "Annulé"]) {
+    assert.equal(voggt(variant({ "Statut de paiement": status })).sales.length, 0, status);
+  }
+  for (const status of ["échec", "failed", "pending", "En attente"]) {
+    const r = voggt(variant({ "Statut de paiement": status, "Montant remboursé": "10" }));
+    assert.equal(r.ignored[0]?.reason, "Paiement non abouti", status);
+  }
+});
+test("partial refund lowers the card unit price, never below zero", () => {
+  const price = (refund: string) =>
+    mapSalesRows([["Title", "SKU", "Quantity", "Price", "Shipping", "Refunded amount"],
+      ["A", "me06-001:base", "2", "7", "3", refund]], "whatnot").sales[0].items[0].unitPriceCents;
+  assert.equal(price("1"), 300);
+  assert.equal(price("9"), 0);
+});

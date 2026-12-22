@@ -29,6 +29,7 @@ const PAYMENT = ["statut de paiement", "payment status"];
 const SKU = ["sku"];
 const QUANTITY = ["quantity", "quantite", "qty"];
 const PAID = new Set(["succes", "success", "paid", "paye", "payee", "complete", "completed", "reussi"]);
+const REFUND_WORDING = /(rembours|refund|annul|cancel)/;
 
 // Meme regle que lib/whatnot-sales.ts
 const CANCELLED_TEXT = /(cancel|annul|refund|rembours|fail|echou|echec)/;
@@ -180,14 +181,21 @@ export function mapSalesRows(
     if (!cells.some((c) => c.trim() !== "")) continue;
     const line = r + 1;
 
-    if (isCancelled(cells, statusText, statusFlag)) {
-      ignored.push({ line, reason: "Annulée" });
-      continue;
-    }
     // zero accepte ici : un article offert peut avoir des frais de port payes
     const amount = parseMoney(cells[amountCol] ?? "", true);
     const port = shipping >= 0 ? parseOptionalMoney(cells[shipping] ?? "") : 0;
     const refunded = refundCol >= 0 ? parseOptionalMoney(cells[refundCol] ?? "") : 0;
+    const readable = typeof amount === "number" && typeof port === "number" && typeof refunded === "number";
+    if (readable && refunded > 0 && refunded >= amount + port) {
+      ignored.push({ line, reason: "Remboursée" });
+      continue;
+    }
+    // remboursement partiel : la vente reste (au net) malgre les libelles des statuts
+    const partial = readable && refunded > 0;
+    if (!partial && isCancelled(cells, statusText, statusFlag)) {
+      ignored.push({ line, reason: "Annulée" });
+      continue;
+    }
     if (amount === "ambigu" || port === "ambigu" || refunded === "ambigu") {
       ignored.push({ line, reason: "Montant ambigu" });
       continue;
@@ -204,12 +212,8 @@ export function mapSalesRows(
       ignored.push({ line, reason: "Remboursement illisible" });
       continue;
     }
-    if (refunded >= amount + port) {
-      ignored.push({ line, reason: "Remboursée" });
-      continue;
-    }
     const payment = paymentCol >= 0 ? norm(cells[paymentCol] ?? "") : "";
-    if (payment && !PAID.has(payment)) {
+    if (payment && !PAID.has(payment) && !(partial && REFUND_WORDING.test(payment))) {
       ignored.push({ line, reason: "Paiement non abouti" });
       continue;
     }
@@ -253,7 +257,7 @@ export function mapSalesRows(
       shippingCents: port,
       items:
         skuCol >= 0
-          ? skuItems(cells[skuCol] ?? "", quantityCol >= 0 ? cells[quantityCol] ?? "" : "", amount)
+          ? skuItems(cells[skuCol] ?? "", quantityCol >= 0 ? cells[quantityCol] ?? "" : "", Math.max(0, amount - refunded))
           : [],
       feesFromFile: feesCol >= 0,
       orderId,
