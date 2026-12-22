@@ -6,7 +6,7 @@ import {
   listSales,
   listSiteOrders,
 } from "@/lib/compta/db";
-import { fillMissingStripeFees } from "@/lib/compta/stripe-fees";
+import { fillMissingOrderItems, fillMissingStripeFees } from "@/lib/compta/stripe-fees";
 import { computeMonthSummary, type MonthSummary } from "@/lib/compta/summary";
 import { ComptaSetupError } from "@/lib/compta/errors";
 import { EXPENSE_CATEGORIES, SALES_CHANNELS } from "@/lib/compta/categories";
@@ -28,6 +28,13 @@ async function loadSummary(month: string): Promise<MonthSummary> {
     siteOrders.length > 0
       ? await fillMissingStripeFees(siteOrders.map((o) => o.stripeSessionId))
       : new Map<string, number>();
+  // Cartes vendues : rattrapage des commandes aux frais connus, hors remboursees
+  const itemSessions = siteOrders
+    .filter((o) => o.status !== "refunded" && stripeFees.has(o.stripeSessionId))
+    .map((o) => o.stripeSessionId);
+  if (itemSessions.length > 0) {
+    await fillMissingOrderItems(itemSessions, { max: 25, budgetMs: 10_000 });
+  }
   return computeMonthSummary({ month, siteOrders, stripeFees, sales, expenses });
 }
 

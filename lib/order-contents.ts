@@ -20,9 +20,12 @@ import { formatRarityLabel } from "@/lib/display-variants";
 import { getSleevesByIds, type SleeveProduct } from "@/lib/sleeves";
 import { applyStockOverrides } from "@/lib/stock";
 import { getStripe } from "@/lib/stripe";
-import { decodeCompactMetadata } from "@/lib/stripe-order-metadata";
+import {
+  decodeCardItems,
+  decodeCompactMetadata,
+  type CompactItem,
+} from "@/lib/stripe-metadata-decode";
 
-type CompactItem = [string, VariantKey, number, number?];
 type CompactSleeveItem = [string, number, number?];
 
 export type OrderContentSource = {
@@ -140,28 +143,8 @@ type StripeOrderMetadata = {
   error?: string;
 };
 
-function decodeCompactItems(
-  metadata: Stripe.Metadata | null,
-  key: "items" | "sleeves",
-) {
-  return decodeCompactMetadata(metadata, key);
-}
-
-function decodeCardItems(metadata: Stripe.Metadata | null): CompactItem[] {
-  return decodeCompactItems(metadata, "items").filter(
-    (item): item is CompactItem =>
-      Array.isArray(item) &&
-      typeof item[0] === "string" &&
-      typeof item[1] === "string" &&
-      typeof item[2] === "number" &&
-      (typeof item[3] === "undefined" ||
-        item[3] === null ||
-        typeof item[3] === "number"),
-  );
-}
-
 function decodeSleeveItems(metadata: Stripe.Metadata | null): CompactSleeveItem[] {
-  return decodeCompactItems(metadata, "sleeves").filter(
+  return decodeCompactMetadata(metadata, "sleeves").filter(
     (item): item is CompactSleeveItem =>
       Array.isArray(item) &&
       typeof item[0] === "string" &&

@@ -1,19 +1,65 @@
 import "server-only";
+import type Stripe from "stripe";
 import { getStripe } from "@/lib/stripe";
 import { getStripeFees, saveStripeFee } from "./db";
+import { listOrderItems, saveOrderItems } from "./db-margins";
+import { orderItemsFromMetadata } from "./order-items";
 
 const STRIPE_OPTIONS = { timeout: 8000, maxNetworkRetries: 0 } as const;
 const CONCURRENCY = 5;
 const TIME_BUDGET_MS = 10_000;
 
+// Sessions deja lues sans aucune carte (sleeves seules) : rien n'est stocke en
+// base, on evite juste de les relire tant que l'instance du serveur vit
+const sessionsWithoutCards = new Set<string>();
+
+// Au mieux : table 0024 absente ou erreur DB, les frais continuent de marcher
+async function rememberOrderItems(id: string, metadata: Record<string, string> | null) {
+  try {
+    const items = orderItemsFromMetadata(metadata);
+    if (items.length === 0) sessionsWithoutCards.add(id);
+    else await saveOrderItems(id, items);
+  } catch {
+    // on reessaiera a une prochaine visite
+  }
+}
+
+async function runPool(
+  ids: string[],
+  budgetMs: number,
+  task: (id: string) => Promise<void>,
+) {
+  let next = 0;
+  const deadline = Date.now() + budgetMs;
+  async function worker() {
+    // budget de temps global : on laisse le reste pour la prochaine visite
+    while (next < ids.length && Date.now() < deadline) {
+      const id = ids[next++];
+      try {
+        await task(id);
+      } catch {
+        // erreur Stripe ou DB sur cet id : on l'ignore
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, ids.length) }, worker));
+}
+
 // Frais Stripe d'une session : 0 si aucune charge (total nul, no_payment_required),
 // null si la charge existe mais n'est pas lisible (on reessaiera)
-async function fetchFee(id: string): Promise<number | null> {
+async function fetchFee(id: string): Promise<{
+  fee: number | null;
+  metadata: Record<string, string> | null;
+}> {
   const session = await getStripe().checkout.sessions.retrieve(
     id,
     { expand: ["payment_intent.latest_charge.balance_transaction"] },
     STRIPE_OPTIONS,
   );
+  return { fee: sessionFee(session), metadata: session.metadata };
+}
+
+function sessionFee(session: Stripe.Checkout.Session): number | null {
   const pi = session.payment_intent;
   if (!pi) {
     // pas de paiement : rien a facturer
@@ -39,24 +85,34 @@ export async function fillMissingStripeFees(
     .filter((id) => !fees.has(id))
     .slice(0, options.max ?? 25);
 
-  let next = 0;
-  const deadline = Date.now() + TIME_BUDGET_MS;
-  async function worker() {
-    // budget de temps global : on laisse le reste pour la prochaine visite
-    while (next < missing.length && Date.now() < deadline) {
-      const id = missing[next++];
-      try {
-        const fee = await fetchFee(id);
-        if (fee == null) continue;
-        await saveStripeFee(id, fee);
-        fees.set(id, fee);
-      } catch {
-        // erreur Stripe ou DB sur cet id : on l'ignore
-      }
+  await runPool(missing, TIME_BUDGET_MS, async (id) => {
+    const { fee, metadata } = await fetchFee(id);
+    if (fee != null) {
+      await saveStripeFee(id, fee);
+      fees.set(id, fee);
     }
-  }
-  await Promise.all(
-    Array.from({ length: Math.min(CONCURRENCY, missing.length) }, worker),
-  );
+    // meme lecture de session : les cartes vendues sans appel en plus
+    await rememberOrderItems(id, metadata);
+  });
   return fees;
+}
+
+// Rattrapage des sessions aux frais deja connus mais sans cartes enregistrees.
+// Ne leve jamais : sans la table 0024, rien n'est appele chez Stripe.
+export async function fillMissingOrderItems(
+  sessionIds: string[],
+  options: { max?: number; budgetMs?: number } = {},
+): Promise<void> {
+  try {
+    const known = new Set((await listOrderItems(sessionIds)).map((i) => i.stripeSessionId));
+    const missing = [...new Set(sessionIds)]
+      .filter((id) => !known.has(id) && !sessionsWithoutCards.has(id))
+      .slice(0, options.max ?? 25);
+    await runPool(missing, options.budgetMs ?? TIME_BUDGET_MS, async (id) => {
+      const session = await getStripe().checkout.sessions.retrieve(id, {}, STRIPE_OPTIONS);
+      await rememberOrderItems(id, session.metadata);
+    });
+  } catch {
+    // table absente ou base indisponible : le bilan s'affiche quand meme
+  }
 }
