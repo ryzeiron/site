@@ -6,10 +6,11 @@ import { usePathname } from "next/navigation";
 const ITEMS = [
   { href: "/compta", label: "Bilan", icon: "📊" },
   { href: "/compta/achats", label: "Achats", icon: "🧾" },
-  { href: "/compta/abonnements", label: "Abonnements", icon: "🔁" },
+  // Hors barre mobile (place limitee) : liens en bas du Bilan
+  { href: "/compta/abonnements", label: "Abonnements", icon: "🔁", desktopOnly: true },
   { href: "/compta/ventes", label: "Ventes", icon: "💶" },
+  { href: "/compta/marges", label: "Marges", icon: "📈" },
   { href: "/compta/exports", label: "Exports", icon: "📥" },
-  // Hors barre mobile (place limitee) : lien en bas du Bilan
   { href: "/compta/reglages", label: "Réglages", icon: "⚙️", desktopOnly: true },
 ];
 

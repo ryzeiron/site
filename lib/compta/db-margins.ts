@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, notExists, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import {
   comptaOrderItems,
@@ -7,6 +7,8 @@ import {
   comptaPurchaseLines,
   comptaSaleItems,
   comptaSaleStockRemovals,
+  comptaSales,
+  orders,
 } from "@/lib/db/schema";
 import { mergeOrderItems } from "./card-lines";
 import { isMissingTableError, MarginsSetupError } from "./errors";
@@ -154,6 +156,51 @@ export function insertSaleItems(items: (SaleItemInput & { saleId: string })[]): 
     await getDb()
       .insert(comptaSaleItems)
       .values(items.map((i) => ({ ...i, id: crypto.randomUUID() })));
+  });
+}
+
+// --- Quantites vendues a ce jour (valeur du stock) ---
+
+// Une ligne par carte + variante, cle "cardId:variante". Sans les commandes remboursees.
+export function listSoldQuantities(): Promise<Map<string, number>> {
+  return run(async () => {
+    const db = getDb();
+    const refunded = db
+      .select({ one: sql`1` })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.stripeSessionId, comptaOrderItems.stripeSessionId),
+          eq(orders.status, "refunded"),
+        ),
+      );
+    const [site, live] = await Promise.all([
+      db
+        .select({
+          cardId: comptaOrderItems.cardId,
+          variant: comptaOrderItems.variant,
+          quantity: sql<number>`sum(${comptaOrderItems.quantity})::int`,
+        })
+        .from(comptaOrderItems)
+        .where(notExists(refunded))
+        .groupBy(comptaOrderItems.cardId, comptaOrderItems.variant),
+      db
+        .select({
+          cardId: comptaSaleItems.cardId,
+          variant: comptaSaleItems.variant,
+          quantity: sql<number>`sum(${comptaSaleItems.quantity})::int`,
+        })
+        .from(comptaSaleItems)
+        // pas de lignes orphelines d'une vente supprimee
+        .innerJoin(comptaSales, eq(comptaSales.id, comptaSaleItems.saleId))
+        .groupBy(comptaSaleItems.cardId, comptaSaleItems.variant),
+    ]);
+    const sold = new Map<string, number>();
+    for (const r of [...site, ...live]) {
+      const key = `${r.cardId}:${r.variant}`;
+      sold.set(key, (sold.get(key) ?? 0) + r.quantity);
+    }
+    return sold;
   });
 }
 

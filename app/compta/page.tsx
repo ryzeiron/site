@@ -8,8 +8,12 @@ import {
   listSiteOrders,
 } from "@/lib/compta/db";
 import { fillMissingOrderItems, fillMissingStripeFees } from "@/lib/compta/stripe-fees";
-import { computeMonthSummary, type MonthSummary } from "@/lib/compta/summary";
-import { ComptaSetupError } from "@/lib/compta/errors";
+import { computeMonthSummary } from "@/lib/compta/summary";
+import { ComptaSetupError, MarginsSetupError } from "@/lib/compta/errors";
+import { listAllPurchaseLines } from "@/lib/compta/db-margins";
+import { averageCosts, computeMargins } from "@/lib/compta/margins";
+import { loadSoldItems } from "@/lib/compta/margins-loader";
+import type { SaleRow, SiteOrderRow } from "@/lib/compta/types";
 import { EXPENSE_CATEGORIES, SALES_CHANNELS } from "@/lib/compta/categories";
 import { formatCents } from "@/lib/compta/money";
 import MonthPicker, { monthLabel, resolveMonth } from "./components/MonthPicker";
@@ -17,7 +21,22 @@ import SetupNotice from "./components/SetupNotice";
 
 export const dynamic = "force-dynamic";
 
-async function loadSummary(month: string): Promise<MonthSummary> {
+// null : migration 0024 absente, le Bilan s'affiche sans la carte de marge
+async function loadMargin(siteOrders: SiteOrderRow[], sales: SaleRow[]) {
+  try {
+    const [lines, sold] = await Promise.all([
+      listAllPurchaseLines(),
+      loadSoldItems(siteOrders, sales),
+    ]);
+    const margins = computeMargins({ soldItems: sold.soldItems, costs: averageCosts(lines) });
+    return { ...sold, ...margins };
+  } catch (error) {
+    if (error instanceof MarginsSetupError) return null;
+    throw error;
+  }
+}
+
+async function loadSummary(month: string) {
   await ensureRecurringExpenses(month);
   const [expenses, sales, siteOrders] = await Promise.all([
     listExpenses(month),
@@ -36,7 +55,11 @@ async function loadSummary(month: string): Promise<MonthSummary> {
   if (itemSessions.length > 0) {
     await fillMissingOrderItems(itemSessions, { max: 25, budgetMs: 10_000 });
   }
-  return computeMonthSummary({ month, siteOrders, stripeFees, sales, expenses });
+  return {
+    summary: computeMonthSummary({ month, siteOrders, stripeFees, sales, expenses }),
+    // apres le rattrapage Stripe : les cartes vendues viennent d'etre enregistrees
+    margin: await loadMargin(siteOrders, sales),
+  };
 }
 
 export default async function ComptaPage({
@@ -47,14 +70,15 @@ export default async function ComptaPage({
   if (!(await isAdmin())) redirect("/admin/login?next=/compta");
   const month = resolveMonth((await searchParams).mois);
 
-  let summary: MonthSummary;
+  let data: Awaited<ReturnType<typeof loadSummary>>;
   try {
-    summary = await loadSummary(month);
+    data = await loadSummary(month);
   } catch (error) {
     if (error instanceof ComptaSetupError) return <SetupNotice />;
     throw error;
   }
 
+  const { summary, margin } = data;
   const profitPositive = summary.profitCents >= 0;
   return (
     <div className="space-y-6">
@@ -73,6 +97,28 @@ export default async function ComptaPage({
           tone={profitPositive ? "text-emerald-300" : "text-red-300"}
         />
       </section>
+
+      {margin && (
+        <Link
+          href={`/compta/marges?mois=${month}`}
+          className="block rounded-2xl border border-fuchsia-300/30 bg-fuchsia-950/40 p-4 hover:bg-fuchsia-950/60"
+        >
+          <p className="text-xs font-semibold text-violet-200/80">Marge sur les cartes vendues</p>
+          <p className={`mt-1 text-xl font-black sm:text-2xl ${margin.marginCents >= 0 ? "text-emerald-300" : "text-red-300"}`}>
+            {formatCents(margin.marginCents)}
+          </p>
+          {margin.unknownCostQuantity > 0 && (
+            <p className="mt-1 text-xs text-amber-200">
+              {plural(margin.unknownCostQuantity, "carte vendue", "cartes vendues")} à coût inconnu
+            </p>
+          )}
+          {margin.salesWithoutCards > 0 && (
+            <p className="mt-1 text-xs text-amber-200">
+              {plural(margin.salesWithoutCards, "vente de live", "ventes de live")} sans cartes (coût inconnu)
+            </p>
+          )}
+        </Link>
+      )}
 
       {summary.missingStripeFees > 0 && (
         <p className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-sm text-amber-100">
@@ -102,9 +148,16 @@ export default async function ComptaPage({
         <Link href="/compta/reglages" className="mt-3 block text-sm font-semibold text-fuchsia-300 md:hidden">
           ⚙️ Réglages des commissions
         </Link>
+        <Link href="/compta/abonnements" className="mt-3 block text-sm font-semibold text-fuchsia-300 md:hidden">
+          🔁 Abonnements
+        </Link>
       </footer>
     </div>
   );
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n > 1 ? many : one}`;
 }
 
 function Card({ label, value, tone = "text-white" }: { label: string; value: string; tone?: string }) {
