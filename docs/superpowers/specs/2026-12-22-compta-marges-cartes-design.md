@@ -47,7 +47,9 @@ les **commissions Voggt** soient calculées selon les taux en vigueur.
 
 ## Non-objectifs
 
-- La compta **ne modifie jamais le stock du site** (géré uniquement dans l'admin).
+- La compta **ne modifie pas le stock du site** (géré dans l'admin), **sauf** une case
+  explicite « Retirer aussi du stock du site » (décochée par défaut) sur une vente hors
+  site à laquelle on rattache des cartes (demandée le 2026-12-22 pour Voggt).
 - Pas de méthode FIFO / lots datés : prix de revient moyen uniquement.
 - Pas de saisie rétroactive automatique du coût du stock existant (le propriétaire
   pourra saisir un achat « estimation » s'il le souhaite).

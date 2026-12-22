@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- The compta never changes the site stock (`stock_overrides` is read for prices only, never written).
+- The compta never changes the site stock (`stock_overrides` is read for prices only), with ONE exception: the checkbox « Retirer aussi du stock du site » (unchecked by default) in the live-sale form (Task 7).
 - New migration file `drizzle/0024_compta_marges.sql` (do not edit 0023). Existing screens (Bilan, Achats, Abonnements, Ventes, Exports) must keep working when 0024 is not run; only card/margin features show « Lance la migration drizzle/0024_compta_marges.sql dans Neon ».
 - A card with no purchase line, or a sale with no card, is « coût inconnu » — never counted with cost 0.
 - Amounts in integer cents; months Europe/Paris; UI French with accents; code comments short French unaccented; every page/route checks `isAdmin()` (401 body « Non autorisé. »).
@@ -139,6 +139,7 @@ test("Voggt fees by date", () => {
 **Files:** Modify `app/compta/components/SaleForm.tsx`, `app/api/compta/sales/route.ts`, `app/api/compta/sales/[id]/route.ts` (add PATCH), `app/compta/ventes/page.tsx`
 
 **Interfaces:** Manual form: date, canal, libellé, total payé par l'acheteur (envoi compris), frais (empty → computed by `platformFeeCents` for that channel/date, shown before saving), card lines via CardPicker (qty, unit price; prices default to the order total minus shipping split by site price when left empty). « Modifier » on each live sale opens the same form prefilled, CardPicker initial query = sale label; button « Recalculer la commission ». PATCH updates sale fields and `replaceSaleItems`.
+- Checkbox « Retirer aussi du stock du site » (unchecked by default, shown when at least one card line exists): when checked on save, decrement `stock_overrides` for the sale's card lines not yet removed, reusing the per-group SQL of `lib/whatnot-sales.ts` (`applyGroup`: never above current stock, may go negative only by active reservations, warning when short) and `revalidatePublicStockCache()`. `compta_sale_items` gets `stock_removed boolean not null default false` (add it in 0024) so a line is never removed twice; removing or reducing a line afterwards does NOT restore stock (the form says « Le stock retiré n'est pas remis automatiquement : corrige-le dans l'admin si besoin. »). Result message: « N carte(s) retirée(s) du stock du site ».
 
 - [ ] **Step 1:** implement; tsc, tests, build
 - [ ] **Step 2:** commit `"Compta marges : ventes avec cartes et modification"`
