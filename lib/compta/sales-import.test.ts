@@ -147,6 +147,15 @@ test("computed commission never replaces the file commission", () => {
   assert.deepEqual(applyPlatformFees(voggt(...VOGGT_ROWS).sales, RULES, "voggt").map((s) => s.feesCents), [536, 47]);
 });
 
+test("computed commission outside Voggt includes shipping not counted in gross", () => {
+  const { sales } = mapSalesRows([["Order ID", "Title", "Price", "Shipping", "Date"],
+    ["9", "A", "10", "3", "21/12/2026"]], "whatnot");
+  assert.equal(sales[0].grossCents, 1000);
+  const rules = [{ id: "w", channel: "whatnot" as const, startDate: "2026-12-01", percentBp: 1000, fixedCents: 0 }];
+  // 10 % de 13 EUR (port compris)
+  assert.deepEqual(applyPlatformFees(sales, rules, "whatnot").map((s) => s.feesCents), [130]);
+});
+
 test("partial refund is kept net whatever the refund wording", () => {
   const probes: Record<string, string>[] = [
     { "Statut de paiement": "Partiellement remboursé" },

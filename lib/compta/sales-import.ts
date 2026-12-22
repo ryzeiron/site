@@ -317,9 +317,12 @@ export function applyPlatformFees(
   });
   const result = [...sales];
   for (const indexes of groups.values()) {
-    const gross = indexes.reduce((sum, i) => sum + sales[i].grossCents, 0);
+    // base de la commission : total paye par l'acheteur, port compris
+    const base = (i: number) =>
+      sales[i].grossCents + (sales[i].shippingInGross ? 0 : sales[i].shippingCents);
+    const gross = indexes.reduce((sum, i) => sum + base(i), 0);
     const total = platformFeeCents(rules, channel, sales[indexes[0]].date, gross);
-    const shares = indexes.map((i) => Math.floor((total * sales[i].grossCents) / gross));
+    const shares = indexes.map((i) => (gross > 0 ? Math.floor((total * base(i)) / gross) : 0));
     shares[0] += total - shares.reduce((a, b) => a + b, 0);
     indexes.forEach((i, n) => {
       result[i] = { ...sales[i], feesCents: shares[n] };
