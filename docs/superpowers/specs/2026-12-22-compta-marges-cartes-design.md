@@ -106,6 +106,20 @@ les **commissions Voggt** soient calculées selon les taux en vigueur.
   fichier (frais fixes une fois par commande, % sur chaque ligne) ; sinon par ligne.
 - Coût inconnu : carte/variante sans aucune ligne d'achat, ou vente sans carte.
 
+## Décisions prises par Claude après relecture (à vérifier par le propriétaire)
+
+- **Saisie manuelle d'une vente Voggt = une commande** : montant total payé par
+  l'acheteur (frais d'envoi compris), plus 0, 1 ou plusieurs lignes de cartes avec leur
+  prix ; la commission (avec ses frais fixes) est calculée une fois pour la vente.
+- **Ventes déjà enregistrées** : un bouton « Modifier » sur chaque vente hors site
+  permet d'y rattacher des cartes et de recalculer la commission selon le barème de la
+  date de la vente. Pas de correction automatique en masse.
+- **Whatnot sans SKU** : rapprochement par titre exact (titres générés par l'export du
+  site), affiché « à vérifier » dans l'aperçu ; sinon la vente reste « coût inconnu ».
+- **Prix de vente d'une carte pour la marge** : hors frais d'envoi. Quand une commande
+  contient plusieurs cartes et que le fichier ne donne que le total, le total produits
+  est réparti entre les cartes au prorata de leur prix sur le site.
+
 ## Laissé au développeur
 
 - Détail des écrans et composants (réutiliser le style de la compta).
