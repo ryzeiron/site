@@ -7,11 +7,11 @@ import {
   listSales,
   listSiteOrders,
 } from "@/lib/compta/db";
-import { fillMissingOrderItems, fillMissingStripeFees } from "@/lib/compta/stripe-fees";
+import { fillMissingOrderItems, fillMissingStripeFees, TIME_BUDGET_MS } from "@/lib/compta/stripe-fees";
 import { computeMonthSummary } from "@/lib/compta/summary";
 import { ComptaSetupError, MarginsSetupError } from "@/lib/compta/errors";
 import { listAllPurchaseLines } from "@/lib/compta/db-margins";
-import { averageCosts, computeMargins } from "@/lib/compta/margins";
+import { averageCosts, computeMargins, isMarginUnknown } from "@/lib/compta/margins";
 import { loadSoldItems } from "@/lib/compta/margins-loader";
 import type { SaleRow, SiteOrderRow } from "@/lib/compta/types";
 import { EXPENSE_CATEGORIES, SALES_CHANNELS } from "@/lib/compta/categories";
@@ -43,17 +43,19 @@ async function loadSummary(month: string) {
     listSales(month),
     listSiteOrders(month),
   ]);
+  // Une seule echeance pour les frais puis les cartes
+  const deadline = Date.now() + TIME_BUDGET_MS;
   // Pas d'appel Stripe sans commande du site
   const stripeFees =
     siteOrders.length > 0
-      ? await fillMissingStripeFees(siteOrders.map((o) => o.stripeSessionId))
+      ? await fillMissingStripeFees(siteOrders.map((o) => o.stripeSessionId), { deadline })
       : new Map<string, number>();
   // Cartes vendues : rattrapage des commandes aux frais connus, hors remboursees
   const itemSessions = siteOrders
     .filter((o) => o.status !== "refunded" && stripeFees.has(o.stripeSessionId))
     .map((o) => o.stripeSessionId);
   if (itemSessions.length > 0) {
-    await fillMissingOrderItems(itemSessions, { max: 25, budgetMs: 10_000 });
+    await fillMissingOrderItems(itemSessions, { max: 25, deadline });
   }
   return {
     summary: computeMonthSummary({ month, siteOrders, stripeFees, sales, expenses }),
@@ -80,11 +82,7 @@ export default async function ComptaPage({
 
   const { summary, margin } = data;
   const profitPositive = summary.profitCents >= 0;
-  // Aucune vente a cout connu mais des ventes inconnues : pas de faux 0,00 €
-  const marginUnknown =
-    !!margin &&
-    margin.rows.every((r) => r.costCents === null) &&
-    margin.unknownCostQuantity + margin.salesWithoutCards + margin.pendingOrders > 0;
+  const marginUnknown = !!margin && isMarginUnknown(margin);
   return (
     <div className="space-y-6">
       <header className="space-y-3">
@@ -130,6 +128,11 @@ export default async function ComptaPage({
             <p className="mt-1 text-xs text-amber-200">
               {plural(margin.pendingOrders, "commande pas encore analysée", "commandes pas encore analysées")} : les
               chiffres peuvent être incomplets
+            </p>
+          )}
+          {margin.pricelessOrders > 0 && (
+            <p className="mt-1 text-xs text-amber-200">
+              {plural(margin.pricelessOrders, "commande sans détail de prix", "commandes sans détail de prix")}
             </p>
           )}
         </Link>

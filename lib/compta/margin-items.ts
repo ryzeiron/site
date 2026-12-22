@@ -1,7 +1,7 @@
 // Cartes vendues sur une periode, pretes pour computeMargins (pur)
 import { splitLot, type MarginRow, type SoldItem } from "./margins";
 import { isValidMonth, monthKey } from "./periods";
-import type { OrderItem, SaleItem, SaleRow, SiteOrderRow } from "./types";
+import type { OrderCheck, OrderItem, SaleItem, SaleRow, SiteOrderRow } from "./types";
 
 const dayFmt = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Paris",
@@ -41,12 +41,14 @@ function capToPaid(items: OrderItem[], paidCents: number, date: string): SoldIte
   return [...items.filter((i) => i.unitPriceCents <= 0).map(asSold), ...scaled];
 }
 
-export function siteSoldItems(orders: SiteOrderRow[], items: OrderItem[]) {
+export function siteSoldItems(orders: SiteOrderRow[], items: OrderItem[], checks: OrderCheck[] = []) {
   const bySession = groupBy(items, (i) => i.stripeSessionId);
+  const checked = new Map(checks.map((c) => [c.stripeSessionId, c]));
   const soldItems: SoldItem[] = [];
   let unknownAmountOrders = 0;
   let unknownAmountCards = 0;
-  let pendingOrders = 0; // aucune carte enregistree
+  let pendingOrders = 0; // pas encore analysees
+  let pricelessOrders = 0; // analysees, des lignes sans prix
   for (const order of orders) {
     if (order.status === "refunded") continue;
     const own = bySession.get(order.stripeSessionId) ?? [];
@@ -56,14 +58,16 @@ export function siteSoldItems(orders: SiteOrderRow[], items: OrderItem[]) {
       unknownAmountCards += own.reduce((s, i) => s + i.quantity, 0);
       continue;
     }
+    const check = checked.get(order.stripeSessionId);
+    if (check && check.unpricedLines > 0) pricelessOrders++;
     if (own.length === 0) {
-      pendingOrders++;
+      if (!check) pendingOrders++;
       continue;
     }
     const paid = Math.max(0, order.totalCents - order.shippingCents);
     soldItems.push(...capToPaid(own, paid, dayFmt.format(order.createdAt)));
   }
-  return { soldItems, unknownAmountOrders, unknownAmountCards, pendingOrders };
+  return { soldItems, unknownAmountOrders, unknownAmountCards, pendingOrders, pricelessOrders };
 }
 
 // Prix unitaire deja net des remboursements partiels (import)

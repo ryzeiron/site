@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deflateRawSync } from "node:zlib";
-import { orderItemsFromMetadata } from "./order-items";
+import { analyzeOrderMetadata, orderItemsFromMetadata } from "./order-items";
 
 const meta = (items: unknown) => ({ items: JSON.stringify(items), items_parts: "1" });
 
@@ -50,4 +50,16 @@ test("metadonnees compressees en plusieurs morceaux", () => {
   });
   assert.equal(result.length, 40);
   assert.deepEqual(result[39], { cardId: "carte-39", variant: "normal", quantity: 1, unitPriceCents: 139 });
+});
+
+test("analyse : lignes avec prix, sans prix, sleeves seules, sans detail", () => {
+  const counts = (m: Record<string, string> | null) => {
+    const { cardLines, unpricedLines } = analyzeOrderMetadata(m);
+    return [cardLines, unpricedLines];
+  };
+  assert.deepEqual(counts(meta([["c1", "normal", 1, 100], ["c2", "normal", 1]])), [1, 1]);
+  assert.deepEqual(counts(meta([["c1", "normal", 1]])), [0, 1]);
+  assert.deepEqual(counts({ sleeves: '[["s1",1,500]]' }), [0, 0]);
+  assert.deepEqual(counts(null), [0, 1]);
+  assert.deepEqual(counts({ country: "FR" }), [0, 1]);
 });

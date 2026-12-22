@@ -170,3 +170,17 @@ export function stockValueAtCost(
   }
   return total;
 }
+
+// Aucune vente a cout connu mais des ventes inconnues : pas de faux 0,00 €
+export function isMarginUnknown(m: {
+  rows: { costCents: number | null }[];
+  unknownCostQuantity: number;
+  salesWithoutCards: number;
+  pendingOrders: number;
+  pricelessOrders: number;
+}): boolean {
+  return (
+    m.rows.every((r) => r.costCents === null) &&
+    m.unknownCostQuantity + m.salesWithoutCards + m.pendingOrders + m.pricelessOrders > 0
+  );
+}

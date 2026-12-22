@@ -2,23 +2,20 @@ import "server-only";
 import type Stripe from "stripe";
 import { getStripe } from "@/lib/stripe";
 import { getStripeFees, saveStripeFee } from "./db";
-import { listOrderItems, saveOrderItems } from "./db-margins";
-import { orderItemsFromMetadata } from "./order-items";
+import { listOrderChecks, listOrderItems, saveOrderCheck, saveOrderItems } from "./db-margins";
+import { analyzeOrderMetadata } from "./order-items";
 
 const STRIPE_OPTIONS = { timeout: 8000, maxNetworkRetries: 0 } as const;
 const CONCURRENCY = 5;
-const TIME_BUDGET_MS = 10_000;
-
-// Sessions deja lues sans aucune carte (sleeves seules) : rien n'est stocke en
-// base, on evite juste de les relire tant que l'instance du serveur vit
-const sessionsWithoutCards = new Set<string>();
+export const TIME_BUDGET_MS = 10_000;
 
 // Au mieux : table 0024 absente ou erreur DB, les frais continuent de marcher
 async function rememberOrderItems(id: string, metadata: Record<string, string> | null) {
   try {
-    const items = orderItemsFromMetadata(metadata);
-    if (items.length === 0) sessionsWithoutCards.add(id);
-    else await saveOrderItems(id, items);
+    const { items, cardLines, unpricedLines } = analyzeOrderMetadata(metadata);
+    if (items.length > 0) await saveOrderItems(id, items);
+    // apres les cartes : une commande marquee est complete en base
+    await saveOrderCheck({ stripeSessionId: id, cardLines, unpricedLines });
   } catch {
     // on reessaiera a une prochaine visite
   }
@@ -26,11 +23,10 @@ async function rememberOrderItems(id: string, metadata: Record<string, string> |
 
 async function runPool(
   ids: string[],
-  budgetMs: number,
+  deadline: number,
   task: (id: string) => Promise<void>,
 ) {
   let next = 0;
-  const deadline = Date.now() + budgetMs;
   async function worker() {
     // budget de temps global : on laisse le reste pour la prochaine visite
     while (next < ids.length && Date.now() < deadline) {
@@ -78,14 +74,14 @@ function sessionFee(session: Stripe.Checkout.Session): number | null {
 // Renvoie les frais connus + ceux recuperes (au plus `max` inconnus par appel)
 export async function fillMissingStripeFees(
   sessionIds: string[],
-  options: { max?: number } = {},
+  options: { max?: number; deadline?: number } = {},
 ): Promise<Map<string, number>> {
   const fees = await getStripeFees(sessionIds);
   const missing = [...new Set(sessionIds)]
     .filter((id) => !fees.has(id))
     .slice(0, options.max ?? 25);
 
-  await runPool(missing, TIME_BUDGET_MS, async (id) => {
+  await runPool(missing, options.deadline ?? Date.now() + TIME_BUDGET_MS, async (id) => {
     const { fee, metadata } = await fetchFee(id);
     if (fee != null) {
       await saveStripeFee(id, fee);
@@ -97,18 +93,24 @@ export async function fillMissingStripeFees(
   return fees;
 }
 
-// Rattrapage des sessions aux frais deja connus mais sans cartes enregistrees.
+// Rattrapage des sessions aux frais deja connus mais pas encore analysees.
 // Ne leve jamais : sans la table 0024, rien n'est appele chez Stripe.
 export async function fillMissingOrderItems(
   sessionIds: string[],
-  options: { max?: number; budgetMs?: number } = {},
+  options: { max?: number; deadline?: number } = {},
 ): Promise<void> {
   try {
-    const known = new Set((await listOrderItems(sessionIds)).map((i) => i.stripeSessionId));
+    const deadline = options.deadline ?? Date.now() + TIME_BUDGET_MS;
+    if (Date.now() >= deadline) return; // budget pris par les frais
+    const [checks, items] = await Promise.all([
+      listOrderChecks(sessionIds),
+      listOrderItems(sessionIds),
+    ]);
+    const known = new Set([...checks, ...items].map((r) => r.stripeSessionId));
     const missing = [...new Set(sessionIds)]
-      .filter((id) => !known.has(id) && !sessionsWithoutCards.has(id))
+      .filter((id) => !known.has(id))
       .slice(0, options.max ?? 25);
-    await runPool(missing, options.budgetMs ?? TIME_BUDGET_MS, async (id) => {
+    await runPool(missing, deadline, async (id) => {
       const session = await getStripe().checkout.sessions.retrieve(id, {}, STRIPE_OPTIONS);
       await rememberOrderItems(id, session.metadata);
     });

@@ -13,6 +13,7 @@ import { resolvePeriod, resolveSort, sortRows, SORTS, type Period } from "@/lib/
 import {
   averageCosts,
   computeMargins,
+  isMarginUnknown,
   soldSinceFirstPurchase,
   stockValueAtCost,
   type MarginRow,
@@ -110,7 +111,11 @@ export default async function MargesPage({
   const year = period.from.slice(0, 4);
   const periodQuery = period.kind === "annee" ? `annee=${year}` : `mois=${period.from}`;
   const hasUnknown =
-    unknown.length > 0 || data.salesWithoutCards > 0 || data.unknownAmountOrders > 0;
+    unknown.length > 0 ||
+    data.salesWithoutCards > 0 ||
+    data.unknownAmountOrders > 0 ||
+    data.pricelessOrders > 0;
+  const marginUnknown = isMarginUnknown({ ...data, ...margins });
 
   return (
     <div className="space-y-6">
@@ -143,8 +148,8 @@ export default async function MargesPage({
       <section className="grid grid-cols-2 gap-3">
         <Total
           label="Marge totale"
-          value={formatCents(margins.marginCents)}
-          tone={margins.marginCents >= 0 ? "text-emerald-300" : "text-red-300"}
+          value={marginUnknown ? "—" : formatCents(margins.marginCents)}
+          tone={marginUnknown ? "text-white" : margins.marginCents >= 0 ? "text-emerald-300" : "text-red-300"}
         />
         <Total label="Ventes (coût connu)" value={formatCents(margins.totalSalesCents)} />
         <Total label="Prix de revient" value={formatCents(margins.totalCostCents)} />
@@ -160,9 +165,6 @@ export default async function MargesPage({
         <p className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-sm text-amber-100">
           {plural(data.pendingOrders, "commande du site pas encore analysée", "commandes du site pas encore analysées")}{" "}
           — ouvre le Bilan du mois concerné
-          <span className="mt-1 block text-xs text-amber-100/70">
-            Une commande sans carte (sleeves seules) ou sans prix enregistré reste dans ce compte.
-          </span>
         </p>
       )}
 
@@ -204,6 +206,12 @@ export default async function MargesPage({
               <li>
                 {plural(data.salesWithoutCards, "vente de live", "ventes de live")} sans cartes :{" "}
                 {formatCents(data.salesWithoutCardsCents)}
+              </li>
+            )}
+            {data.pricelessOrders > 0 && (
+              <li>
+                {plural(data.pricelessOrders, "commande du site", "commandes du site")} sans détail de prix
+                (cartes non comptées)
               </li>
             )}
             {data.unknownAmountOrders > 0 && (

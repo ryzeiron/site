@@ -117,3 +117,19 @@ test("tri : marge, marge croissante, ventes", () => {
   assert.deepEqual(keys("marge-asc"), ["b", "a", "c"]);
   assert.deepEqual(keys("ventes"), ["b", "c", "a"]);
 });
+
+test("site : commande analysee sans carte non comptee, sans prix comptee a part", () => {
+  const r = siteSoldItems(
+    [order("sleeves"), order("noprice"), order("partial"), order("new"), order("ref", { status: "refunded" })],
+    [item("partial", "c1", 1, 100)],
+    [
+      { stripeSessionId: "sleeves", cardLines: 0, unpricedLines: 0 },
+      { stripeSessionId: "noprice", cardLines: 0, unpricedLines: 2 },
+      { stripeSessionId: "partial", cardLines: 1, unpricedLines: 1 },
+      { stripeSessionId: "ref", cardLines: 0, unpricedLines: 1 },
+    ],
+  );
+  assert.equal(r.pendingOrders, 1);
+  assert.equal(r.pricelessOrders, 2);
+  assert.equal(r.soldItems.length, 1);
+});

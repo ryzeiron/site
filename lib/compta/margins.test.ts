@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { averageCosts, computeMargins, soldSinceFirstPurchase, splitLot, stockValueAtCost } from "./margins";
+import { averageCosts, computeMargins, soldSinceFirstPurchase, splitLot, stockValueAtCost, isMarginUnknown } from "./margins";
 import type { PurchaseLine } from "./types";
 
 const line = (cardId: string, variant: string, quantity: number, unitCostCents: number): PurchaseLine => ({
@@ -166,4 +166,14 @@ test("stock : vente avant achat ignoree, jamais negatif", () => {
   assert.equal(value("2026-11-30", 5), 500);
   assert.equal(value("2026-12-23", 2), 300);
   assert.equal(value("2026-12-23", 9), 0);
+});
+
+test("marge inconnue : aucun cout connu et des ventes inconnues", () => {
+  const none = { rows: [], unknownCostQuantity: 0, salesWithoutCards: 0, pendingOrders: 0, pricelessOrders: 0 };
+  const row = (costCents: number | null) => ({ costCents }) as never;
+  assert.equal(isMarginUnknown(none), false); // rien vendu : 0 est juste
+  assert.equal(isMarginUnknown({ ...none, rows: [row(null)], unknownCostQuantity: 1 }), true);
+  assert.equal(isMarginUnknown({ ...none, salesWithoutCards: 1 }), true);
+  assert.equal(isMarginUnknown({ ...none, pricelessOrders: 1 }), true);
+  assert.equal(isMarginUnknown({ ...none, rows: [row(null), row(100)], unknownCostQuantity: 1 }), false);
 });
