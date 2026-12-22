@@ -21,3 +21,10 @@ export function isMissingTableError(error: unknown): boolean {
   const e = error as { code?: unknown; cause?: { code?: unknown } | null };
   return e.code === "42P01" || e.cause?.code === "42P01";
 }
+
+// 23505 = unique_violation (Postgres), parfois dans error.cause
+export function isUniqueViolation(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { code?: unknown; cause?: { code?: unknown } | null };
+  return e.code === "23505" || e.cause?.code === "23505";
+}

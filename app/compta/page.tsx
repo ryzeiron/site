@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { isAdmin } from "@/lib/admin/auth";
 import {
@@ -98,6 +99,9 @@ export default async function ComptaPage({
 
       <footer className="pt-4 text-xs text-violet-200/60">
         Outil de suivi, pas une comptabilité certifiée. Vérifie tes déclarations auprès de l&apos;URSSAF ou d&apos;un expert-comptable.
+        <Link href="/compta/reglages" className="mt-3 block text-sm font-semibold text-fuchsia-300 md:hidden">
+          ⚙️ Réglages des commissions
+        </Link>
       </footer>
     </div>
   );

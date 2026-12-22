@@ -9,6 +9,8 @@ const ITEMS = [
   { href: "/compta/abonnements", label: "Abonnements", icon: "🔁" },
   { href: "/compta/ventes", label: "Ventes", icon: "💶" },
   { href: "/compta/exports", label: "Exports", icon: "📥" },
+  // Hors barre mobile (place limitee) : lien en bas du Bilan
+  { href: "/compta/reglages", label: "Réglages", icon: "⚙️", desktopOnly: true },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -24,7 +26,7 @@ export default function ComptaNav() {
         aria-label="Navigation Compta"
         className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-violet-300/20 bg-violet-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
       >
-        {ITEMS.map((item) => (
+        {ITEMS.filter((item) => !item.desktopOnly).map((item) => (
           <Link
             key={item.href}
             href={item.href}
