@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/admin/auth";
-import { createExpense } from "@/lib/compta/db";
-import { ComptaSetupError } from "@/lib/compta/errors";
+import { createExpense, deleteExpense } from "@/lib/compta/db";
+import { listPurchaseLines, replacePurchaseLines } from "@/lib/compta/db-margins";
+import { ComptaSetupError, MarginsSetupError } from "@/lib/compta/errors";
 import {
   MAX_RECEIPT_BYTES,
-  parseExpenseFields,
+  parseExpenseForm,
   receiptFormat,
 } from "@/lib/compta/expense-input";
 import { isR2Configured, uploadToR2 } from "@/lib/r2";
@@ -26,8 +27,19 @@ export async function POST(request: Request) {
     return fail("Requête invalide.");
   }
 
-  const parsed = parseExpenseFields((n) => String(form.get(n) ?? ""));
+  const parsed = parseExpenseForm((n) => String(form.get(n) ?? ""));
   if (!parsed.ok) return fail(parsed.error);
+  const { lines } = parsed;
+
+  // Verifie la migration 0024 avant d'ecrire quoi que ce soit
+  if (lines) {
+    try {
+      await listPurchaseLines(["probe"]);
+    } catch (error) {
+      if (error instanceof MarginsSetupError) return fail(error.message, 503);
+      throw error;
+    }
+  }
 
   let receiptUrl: string | null = null;
   const file = form.get("receipt");
@@ -56,6 +68,15 @@ export async function POST(request: Request) {
       recurringId: null,
       period: null,
     });
+    if (lines) {
+      try {
+        await replacePurchaseLines(expense.id, lines);
+      } catch (error) {
+        // Pas de depense sans ses cartes
+        await deleteExpense(expense.id);
+        throw error;
+      }
+    }
     return NextResponse.json({ expense });
   } catch (error) {
     if (error instanceof ComptaSetupError) return fail(error.message, 500);

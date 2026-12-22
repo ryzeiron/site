@@ -2,10 +2,15 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/admin/auth";
 import { deleteExpense, updateExpense } from "@/lib/compta/db";
-import { ComptaSetupError } from "@/lib/compta/errors";
+import {
+  deletePurchaseLines,
+  listPurchaseLines,
+  replacePurchaseLines,
+} from "@/lib/compta/db-margins";
+import { ComptaSetupError, MarginsSetupError } from "@/lib/compta/errors";
 import {
   MAX_RECEIPT_BYTES,
-  parseExpenseFields,
+  parseExpenseForm,
   receiptFormat,
 } from "@/lib/compta/expense-input";
 import { isR2Configured, uploadToR2 } from "@/lib/r2";
@@ -18,7 +23,17 @@ function fail(error: string, status = 400) {
 
 type Ctx = { params: Promise<{ id: string }> };
 
-// Modification complete (multipart) ; "removeReceipt=1" retire la photo
+// Sans la migration 0024 il n'y a aucune ligne a supprimer
+async function removeLines(expenseId: string) {
+  try {
+    await deletePurchaseLines(expenseId);
+  } catch (error) {
+    if (!(error instanceof MarginsSetupError)) throw error;
+  }
+}
+
+// Modification complete (multipart) ; "removeReceipt=1" retire la photo,
+// "lines" vide retire les cartes (retour en depense simple)
 export async function PATCH(request: Request, { params }: Ctx) {
   if (!(await isAdmin())) return fail("Non autorisé.", 401);
   const { id } = await params;
@@ -30,8 +45,18 @@ export async function PATCH(request: Request, { params }: Ctx) {
     return fail("Requête invalide.");
   }
 
-  const parsed = parseExpenseFields((n) => String(form.get(n) ?? ""));
+  const parsed = parseExpenseForm((n) => String(form.get(n) ?? ""));
   if (!parsed.ok) return fail(parsed.error);
+  const { lines } = parsed;
+
+  if (lines) {
+    try {
+      await listPurchaseLines([id]);
+    } catch (error) {
+      if (error instanceof MarginsSetupError) return fail(error.message, 503);
+      throw error;
+    }
+  }
 
   const patch: Parameters<typeof updateExpense>[1] = { ...parsed.fields };
 
@@ -59,6 +84,8 @@ export async function PATCH(request: Request, { params }: Ctx) {
   try {
     const expense = await updateExpense(id, patch);
     if (!expense) return fail("Dépense introuvable.", 404);
+    if (lines) await replacePurchaseLines(id, lines);
+    else if (form.get("lines") === "") await removeLines(id);
     return NextResponse.json({ expense });
   } catch (error) {
     if (error instanceof ComptaSetupError) return fail(error.message, 500);
@@ -70,6 +97,8 @@ export async function DELETE(_request: Request, { params }: Ctx) {
   if (!(await isAdmin())) return fail("Non autorisé.", 401);
   const { id } = await params;
   try {
+    // Les lignes d'abord : une ligne orpheline fausserait les prix de revient
+    await removeLines(id);
     await deleteExpense(id);
     return NextResponse.json({ ok: true });
   } catch (error) {
