@@ -80,6 +80,11 @@ export default async function ComptaPage({
 
   const { summary, margin } = data;
   const profitPositive = summary.profitCents >= 0;
+  // Aucune vente a cout connu mais des ventes inconnues : pas de faux 0,00 €
+  const marginUnknown =
+    !!margin &&
+    margin.rows.every((r) => r.costCents === null) &&
+    margin.unknownCostQuantity + margin.salesWithoutCards + margin.pendingOrders > 0;
   return (
     <div className="space-y-6">
       <header className="space-y-3">
@@ -104,8 +109,12 @@ export default async function ComptaPage({
           className="block rounded-2xl border border-fuchsia-300/30 bg-fuchsia-950/40 p-4 hover:bg-fuchsia-950/60"
         >
           <p className="text-xs font-semibold text-violet-200/80">Marge sur les cartes vendues</p>
-          <p className={`mt-1 text-xl font-black sm:text-2xl ${margin.marginCents >= 0 ? "text-emerald-300" : "text-red-300"}`}>
-            {formatCents(margin.marginCents)}
+          <p
+            className={`mt-1 text-xl font-black sm:text-2xl ${
+              marginUnknown ? "text-white" : margin.marginCents >= 0 ? "text-emerald-300" : "text-red-300"
+            }`}
+          >
+            {marginUnknown ? "—" : formatCents(margin.marginCents)}
           </p>
           {margin.unknownCostQuantity > 0 && (
             <p className="mt-1 text-xs text-amber-200">
@@ -115,6 +124,12 @@ export default async function ComptaPage({
           {margin.salesWithoutCards > 0 && (
             <p className="mt-1 text-xs text-amber-200">
               {plural(margin.salesWithoutCards, "vente de live", "ventes de live")} sans cartes (coût inconnu)
+            </p>
+          )}
+          {margin.pendingOrders > 0 && (
+            <p className="mt-1 text-xs text-amber-200">
+              {plural(margin.pendingOrders, "commande pas encore analysée", "commandes pas encore analysées")} : les
+              chiffres peuvent être incomplets
             </p>
           )}
         </Link>

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { averageCosts, computeMargins, splitLot, stockValueAtCost } from "./margins";
+import { averageCosts, computeMargins, soldSinceFirstPurchase, splitLot, stockValueAtCost } from "./margins";
 import type { PurchaseLine } from "./types";
 
 const line = (cardId: string, variant: string, quantity: number, unitCostCents: number): PurchaseLine => ({
@@ -146,4 +146,24 @@ test("invalid quantity throws instead of producing NaN", () => {
     assert.throws(() => splitLot(1000, [{ key: "a", quantity, sitePriceCents: 500 }]), /Quantité invalide/);
     assert.throws(() => averageCosts([line("x", "base", quantity, 200)]), /Quantité invalide/);
   }
+});
+
+test("stock : seules les ventes depuis le premier achat sont deduites", () => {
+  const sold = (date: string, quantity: number, cardId = "c1") => ({ cardId, variant: "base", date, quantity });
+  const first = new Map([["c1:base", "2026-12-22"]]);
+  const result = soldSinceFirstPurchase(
+    [sold("2026-11-10", 5), sold("2026-12-22", 1), sold("2027-01-05", 2), sold("2027-01-05", 4, "jamais-achetee")],
+    first,
+  );
+  assert.deepEqual([...result], [["c1:base", 3]]);
+});
+
+test("stock : vente avant achat ignoree, jamais negatif", () => {
+  const costs = new Map([["c1:base", { quantity: 5, avgUnitCostCents: 100 }]]);
+  const first = new Map([["c1:base", "2026-12-22"]]);
+  const value = (date: string, quantity: number) =>
+    stockValueAtCost(costs, soldSinceFirstPurchase([{ cardId: "c1", variant: "base", date, quantity }], first));
+  assert.equal(value("2026-11-30", 5), 500);
+  assert.equal(value("2026-12-23", 2), 300);
+  assert.equal(value("2026-12-23", 9), 0);
 });

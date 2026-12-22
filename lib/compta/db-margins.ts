@@ -1,13 +1,15 @@
 import "server-only";
-import { and, asc, eq, inArray, notExists, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import {
+  comptaExpenses,
   comptaOrderItems,
   comptaPlatformFees,
   comptaPurchaseLines,
   comptaSaleItems,
   comptaSaleStockRemovals,
   comptaSales,
+  orderAnalytics,
   orders,
 } from "@/lib/db/schema";
 import { mergeOrderItems } from "./card-lines";
@@ -159,48 +161,67 @@ export function insertSaleItems(items: (SaleItemInput & { saleId: string })[]): 
   });
 }
 
-// --- Quantites vendues a ce jour (valeur du stock) ---
+// --- Ventes a ce jour (valeur du stock) ---
 
-// Une ligne par carte + variante, cle "cardId:variante". Sans les commandes remboursees.
-export function listSoldQuantities(): Promise<Map<string, number>> {
+// Date de la depense du premier achat, cle "cardId:variante"
+export function listFirstPurchaseDates(): Promise<Map<string, string>> {
+  return run(async () => {
+    const rows = await getDb()
+      .select({
+        cardId: comptaPurchaseLines.cardId,
+        variant: comptaPurchaseLines.variant,
+        date: sql<string>`min(${comptaExpenses.date})::text`,
+      })
+      .from(comptaPurchaseLines)
+      .innerJoin(comptaExpenses, eq(comptaExpenses.id, comptaPurchaseLines.expenseId))
+      .groupBy(comptaPurchaseLines.cardId, comptaPurchaseLines.variant);
+    return new Map(rows.map((r) => [`${r.cardId}:${r.variant}`, r.date]));
+  });
+}
+
+export type DatedQuantity = { cardId: string; variant: string; date: string; quantity: number };
+
+// Quantites vendues par carte, variante et jour (Paris). Sans les commandes remboursees.
+export function listSoldQuantities(): Promise<DatedQuantity[]> {
   return run(async () => {
     const db = getDb();
-    const refunded = db
-      .select({ one: sql`1` })
+    // une ligne par session : stripe_session_id n'est pas unique dans orders
+    const at = sql`min(coalesce(${orderAnalytics.createdAt}, ${orders.createdAt}))`;
+    const sessions = db
+      .select({
+        sessionId: orders.stripeSessionId,
+        date: sql<string>`to_char(${at} at time zone 'Europe/Paris', 'YYYY-MM-DD')`.as("date"),
+        refunded: sql<boolean>`bool_or(${orders.status} = 'refunded')`.as("refunded"),
+      })
       .from(orders)
-      .where(
-        and(
-          eq(orders.stripeSessionId, comptaOrderItems.stripeSessionId),
-          eq(orders.status, "refunded"),
-        ),
-      );
+      .leftJoin(orderAnalytics, eq(orders.id, orderAnalytics.orderId))
+      .groupBy(orders.stripeSessionId)
+      .as("sessions");
     const [site, live] = await Promise.all([
       db
         .select({
           cardId: comptaOrderItems.cardId,
           variant: comptaOrderItems.variant,
+          date: sessions.date,
           quantity: sql<number>`sum(${comptaOrderItems.quantity})::int`,
         })
         .from(comptaOrderItems)
-        .where(notExists(refunded))
-        .groupBy(comptaOrderItems.cardId, comptaOrderItems.variant),
+        .innerJoin(sessions, eq(sessions.sessionId, comptaOrderItems.stripeSessionId))
+        .where(eq(sessions.refunded, false))
+        .groupBy(comptaOrderItems.cardId, comptaOrderItems.variant, sessions.date),
       db
         .select({
           cardId: comptaSaleItems.cardId,
           variant: comptaSaleItems.variant,
+          date: comptaSales.date,
           quantity: sql<number>`sum(${comptaSaleItems.quantity})::int`,
         })
         .from(comptaSaleItems)
         // pas de lignes orphelines d'une vente supprimee
         .innerJoin(comptaSales, eq(comptaSales.id, comptaSaleItems.saleId))
-        .groupBy(comptaSaleItems.cardId, comptaSaleItems.variant),
+        .groupBy(comptaSaleItems.cardId, comptaSaleItems.variant, comptaSales.date),
     ]);
-    const sold = new Map<string, number>();
-    for (const r of [...site, ...live]) {
-      const key = `${r.cardId}:${r.variant}`;
-      sold.set(key, (sold.get(key) ?? 0) + r.quantity);
-    }
-    return sold;
+    return [...site, ...live];
   });
 }
 

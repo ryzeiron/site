@@ -3,10 +3,20 @@ import { redirect } from "next/navigation";
 import { isAdmin } from "@/lib/admin/auth";
 import { listVariants } from "@/lib/catalog";
 import { listSalesBetween, listSiteOrdersBetween } from "@/lib/compta/db";
-import { listAllPurchaseLines, listSoldQuantities } from "@/lib/compta/db-margins";
+import {
+  listAllPurchaseLines,
+  listFirstPurchaseDates,
+  listSoldQuantities,
+} from "@/lib/compta/db-margins";
 import { ComptaSetupError } from "@/lib/compta/errors";
 import { resolvePeriod, resolveSort, sortRows, SORTS, type Period } from "@/lib/compta/margin-items";
-import { averageCosts, computeMargins, stockValueAtCost, type MarginRow } from "@/lib/compta/margins";
+import {
+  averageCosts,
+  computeMargins,
+  soldSinceFirstPurchase,
+  stockValueAtCost,
+  type MarginRow,
+} from "@/lib/compta/margins";
 import { loadSoldItems } from "@/lib/compta/margins-loader";
 import { formatCents } from "@/lib/compta/money";
 import { getCardsByIds } from "@/lib/custom-cards";
@@ -24,9 +34,10 @@ async function loadMargins(period: Period) {
     listSiteOrdersBetween(period.from, period.to),
     listSalesBetween(period.from, period.to),
   ]);
-  const [lines, sold, soldQuantities] = await Promise.all([
+  const [lines, sold, firstPurchases, allSold] = await Promise.all([
     listAllPurchaseLines(),
     loadSoldItems(siteOrders, sales),
+    listFirstPurchaseDates(),
     listSoldQuantities(),
   ]);
   const costs = averageCosts(lines);
@@ -34,7 +45,7 @@ async function loadMargins(period: Period) {
     ...sold,
     costs,
     margins: computeMargins({ soldItems: sold.soldItems, costs }),
-    stockCents: stockValueAtCost(costs, soldQuantities),
+    stockCents: stockValueAtCost(costs, soldSinceFirstPurchase(allSold, firstPurchases)),
   };
 }
 
@@ -141,7 +152,8 @@ export default async function MargesPage({
       </section>
       <p className="text-xs text-violet-200/60">
         Marge = prix de vente des cartes moins leur prix d&apos;achat moyen, hors frais et envois. La valeur du
-        stock porte sur tous les achats et toutes les ventes enregistrées à ce jour.
+        stock porte sur tous les achats à ce jour. Ventes comptées à partir du premier achat enregistré de
+        chaque carte.
       </p>
 
       {data.pendingOrders > 0 && (
@@ -149,7 +161,7 @@ export default async function MargesPage({
           {plural(data.pendingOrders, "commande du site pas encore analysée", "commandes du site pas encore analysées")}{" "}
           — ouvre le Bilan du mois concerné
           <span className="mt-1 block text-xs text-amber-100/70">
-            Une commande sans carte (sleeves seules) reste dans ce compte.
+            Une commande sans carte (sleeves seules) ou sans prix enregistré reste dans ce compte.
           </span>
         </p>
       )}
@@ -261,7 +273,7 @@ function CardRow({
           {info.variantLabel}
         </p>
         <dl className="mt-2 grid grid-cols-3 gap-2 text-xs sm:grid-cols-5">
-          <Stat label="Achetées" value={String(bought)} />
+          <Stat label="Achetées (total)" value={String(bought)} />
           <Stat label="Vendues" value={String(row.soldQuantity)} />
           <Stat label="Revient moyen" value={cost === null ? "coût inconnu" : formatCents(cost)} />
           <Stat label="Vente moyenne" value={formatCents(Math.round(row.salesCents / row.soldQuantity))} />

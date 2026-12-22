@@ -143,6 +143,22 @@ export function computeMargins(input: {
   return result;
 }
 
+// Quantites a deduire du stock : seules les ventes datees du premier achat de la
+// carte ou apres (avant, c'est de l'ancien stock jamais saisi)
+export function soldSinceFirstPurchase(
+  sold: { cardId: string; variant: string; date: string; quantity: number }[],
+  firstPurchase: Map<string, string>, // "cardId:variante" -> YYYY-MM-DD
+): Map<string, number> {
+  const quantities = new Map<string, number>();
+  for (const s of sold) {
+    const key = cardKey(s);
+    const first = firstPurchase.get(key);
+    if (first === undefined || s.date < first) continue;
+    quantities.set(key, (quantities.get(key) ?? 0) + s.quantity);
+  }
+  return quantities;
+}
+
 // Valeur du stock au prix d'achat : (achete - vendu, jamais negatif) x prix de revient
 export function stockValueAtCost(
   purchased: Map<string, AverageCost>,
