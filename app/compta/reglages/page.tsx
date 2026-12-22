@@ -34,6 +34,7 @@ export default async function ReglagesPage() {
         <p className="text-sm text-white/60">
           La commission s&apos;applique au total payé par l&apos;acheteur (frais d&apos;envoi
           compris). Les fichiers Voggt qui contiennent déjà la commission l&apos;utilisent tel quel.
+          Les ventes déjà enregistrées gardent leurs frais.
         </p>
       </header>
 
@@ -57,7 +58,7 @@ export default async function ReglagesPage() {
                       <span className="text-xs text-violet-200/70">Modifier</span>
                     </summary>
                     <div className="mt-3 border-t border-white/10 pt-3">
-                      <PlatformFeeForm rule={r} />
+                      <PlatformFeeForm rule={r} last={items.length === 1} />
                     </div>
                   </details>
                 </li>

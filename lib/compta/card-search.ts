@@ -97,3 +97,10 @@ export function cleanSaleTitle(title: string): string {
   const number = words.findIndex(isFraction);
   return (number > 0 ? words.slice(0, number + 1) : words).join(" ");
 }
+
+// Deux versions de meme rarete : l'etat les distingue
+export function variantLabels(variants: { label: string; condition?: string }[]): string[] {
+  return variants.map(({ label, condition }) =>
+    condition && variants.filter((v) => v.label === label).length > 1 ? `${label} (${condition})` : label,
+  );
+}

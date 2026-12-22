@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanSaleTitle, normalizeSearch, searchCards, type SearchEntry } from "./card-search";
+import { cleanSaleTitle, normalizeSearch, searchCards, type SearchEntry, variantLabels } from "./card-search";
 
 const entry = (id: string, name: string, number: string, extra: Partial<SearchEntry> = {}): SearchEntry => ({
   id,
@@ -73,4 +73,17 @@ test("cleanSaleTitle garde le nom et le numero", () => {
 test("le titre nettoye retrouve la carte", () => {
   const entries = [entry("a", "Palkia", "024/073", { serieName: "Légendes Brillantes" })];
   assert.deepEqual(ids(entries, cleanSaleTitle("SL3.5 - Palkia reverse 24/73 SL legendes brillantes")), ["a"]);
+});
+
+test("versions de meme rarete : l'etat est ajoute au libelle", () => {
+  assert.deepEqual(
+    variantLabels([
+      { label: "Holo", condition: "Mint" },
+      { label: "Holo", condition: "Played" },
+      { label: "Reverse", condition: "Mint" },
+      { label: "Promo" },
+      { label: "Promo" },
+    ]),
+    ["Holo (Mint)", "Holo (Played)", "Reverse", "Promo", "Promo"],
+  );
 });

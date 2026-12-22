@@ -14,15 +14,17 @@ function hundredthsToInput(value: number): string {
 }
 
 // Creation (sans `rule`) ou modification d'une regle de commission
-export default function PlatformFeeForm({ rule }: { rule?: PlatformFeeRule }) {
+export default function PlatformFeeForm({ rule, last = false }: { rule?: PlatformFeeRule; last?: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [formKey, setFormKey] = useState(0);
+  const [saved, setSaved] = useState(false);
 
   async function send(url: string, method: string, body?: unknown): Promise<boolean> {
     setBusy(true);
     setError(null);
+    setSaved(false);
     try {
       const res = await fetch(url, {
         method,
@@ -59,15 +61,19 @@ export default function PlatformFeeForm({ rule }: { rule?: PlatformFeeRule }) {
       body,
     );
     if (ok && !rule) setFormKey((k) => k + 1); // vide le formulaire
+    if (ok && rule) setSaved(true);
   }
 
   async function onDelete() {
-    if (!rule || !window.confirm("Supprimer cette règle de commission ?")) return;
+    const warning = last
+      ? "\n\nLes nouvelles ventes de ce canal n'auront plus de commission calculée."
+      : "";
+    if (!rule || !window.confirm(`Supprimer cette règle de commission ?${warning}`)) return;
     await send(`/api/compta/platform-fees/${rule.id}`, "DELETE");
   }
 
   return (
-    <form key={formKey} onSubmit={onSubmit} className="grid gap-3 sm:grid-cols-2">
+    <form key={formKey} onSubmit={onSubmit} onChange={() => setSaved(false)} className="grid gap-3 sm:grid-cols-2">
       <label className={label}>
         Plateforme
         <select name="channel" defaultValue={rule?.channel ?? "voggt"} className={field}>
@@ -106,6 +112,11 @@ export default function PlatformFeeForm({ rule }: { rule?: PlatformFeeRule }) {
       {error && (
         <p role="alert" className="rounded-lg bg-red-500/15 p-2 text-sm text-red-200 sm:col-span-2">
           {error}
+        </p>
+      )}
+      {saved && (
+        <p role="status" className="rounded-lg bg-emerald-500/15 p-2 text-sm text-emerald-200 sm:col-span-2">
+          Enregistré
         </p>
       )}
       <div className="flex gap-2 sm:col-span-2">
