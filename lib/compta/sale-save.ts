@@ -1,15 +1,22 @@
 import "server-only";
 import { decrementSiteStock } from "@/lib/stock-decrement";
 import { revalidatePublicStockCache } from "@/lib/stock";
-import { stockToRemove } from "./card-lines";
-import { listPlatformFeeRules, listSaleItems, markSaleItemsStockRemoved } from "./db-margins";
+import { removableStock } from "./card-lines";
+import {
+  claimSaleStockRemoval,
+  listPlatformFeeRules,
+  listSaleItems,
+  listSaleStockRemovals,
+  releaseSaleStockRemoval,
+} from "./db-margins";
 import { MarginsSetupError } from "./errors";
 import { platformFeeCents } from "./platform-fees";
 import { parseSaleItems } from "./sale-form";
 import { parseSaleFields } from "./sales-import";
 import type { SaleInput, SaleItem, SaleItemInput } from "./types";
 
-export type StockResult = { removed: number; short: number; failed: number };
+// failed : stock non modifie ; busy : retrait deja en cours ailleurs
+export type StockResult = { removed: number; short: number; failed: number; busy: number };
 
 type SaleRequest =
   | {
@@ -61,21 +68,40 @@ export async function readSaleRequest(request: Request): Promise<SaleRequest> {
   return { ok: true, fields, items, removeStock: body.removeStock === true };
 }
 
-// Retire du stock les lignes pas encore retirees, puis les marque. Un echec
+// Retire du stock ce qui ne l'a pas encore ete pour cette vente. Un echec
 // n'annule pas la vente : il est compte et signale.
-export async function removeSaleStock(items: SaleItem[]): Promise<StockResult> {
-  const result: StockResult = { removed: 0, short: 0, failed: 0 };
+export async function removeSaleStock(saleId: string, items: SaleItem[]): Promise<StockResult> {
+  const result: StockResult = { removed: 0, short: 0, failed: 0, busy: 0 };
+  let groups;
+  try {
+    groups = removableStock(items, await listSaleStockRemovals([saleId]));
+  } catch (error) {
+    console.error("compta: lecture du stock retire impossible", saleId, error);
+    result.failed = removableStock(items, []).length;
+    return result;
+  }
   let changed = false;
-  for (const group of stockToRemove(items)) {
+  for (const { cardId, variant, removed, quantity } of groups) {
+    const key = { saleId, cardId, variant };
+    let claimed = false;
     try {
-      const { short } = await decrementSiteStock(group.cardId, group.variant, group.quantity);
+      claimed = await claimSaleStockRemoval({ ...key, quantity: removed + quantity }, removed);
+      if (!claimed) {
+        result.busy += 1;
+        continue;
+      }
+      const { short } = await decrementSiteStock(cardId, variant, quantity);
       changed = true;
-      result.removed += group.quantity - short;
+      result.removed += quantity - short;
       result.short += short;
-      await markSaleItemsStockRemoved(group.itemIds);
     } catch (error) {
-      console.error("compta: retrait du stock impossible", group.cardId, group.variant, error);
+      console.error("compta: retrait du stock impossible", cardId, variant, error);
       result.failed += 1;
+      if (claimed) {
+        await releaseSaleStockRemoval(key, quantity).catch((e) =>
+          console.error("compta: annulation du retrait impossible", saleId, cardId, variant, e),
+        );
+      }
     }
   }
   if (changed) revalidatePublicStockCache();

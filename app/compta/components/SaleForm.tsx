@@ -35,7 +35,7 @@ type Props = {
   cardsNotice: string | null; // migration 0024 absente
 };
 
-type StockResult = { removed: number; short: number; failed: number };
+type StockResult = { removed: number; short: number; failed: number; busy: number };
 
 function todayParis(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
@@ -351,6 +351,11 @@ export default function SaleForm({ sale, rules, cardsNotice }: Props) {
           {saved.stock && saved.stock.short > 0 && (
             <p className="rounded-lg bg-amber-500/15 p-2 text-amber-100">
               {saved.stock.short} exemplaire(s) n’étaient plus en stock.
+            </p>
+          )}
+          {saved.stock && saved.stock.busy > 0 && (
+            <p className="rounded-lg bg-amber-500/15 p-2 text-amber-100">
+              Retrait déjà en cours pour {saved.stock.busy} carte(s) : vérifie dans l’admin.
             </p>
           )}
           {saved.stock && saved.stock.failed > 0 && (

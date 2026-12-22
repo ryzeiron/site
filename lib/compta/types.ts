@@ -91,9 +91,16 @@ export type SaleItem = {
   variant: string;
   quantity: number;
   unitPriceCents: number;
-  stockRemoved: boolean; // deja retiree du stock du site
 };
-export type SaleItemInput = Omit<SaleItem, "id" | "saleId" | "stockRemoved">;
+export type SaleItemInput = Omit<SaleItem, "id" | "saleId">;
+
+// Quantite deja retiree du stock du site pour une vente
+export type SaleStockRemoval = {
+  saleId: string;
+  cardId: string;
+  variant: string;
+  quantity: number;
+};
 
 export type PlatformFeeRule = {
   id: string;

@@ -4,7 +4,7 @@ import { listVariants } from "./catalog";
 import { getCardsByIds } from "./custom-cards";
 import { getDb } from "./db/client";
 
-type Row = { previous_stock: number | null; new_stock: number | null };
+type Row = { previous_stock: number; new_stock: number };
 
 // Meme calcul que applyGroup de lib/whatnot-sales.ts, sans les cles d'import :
 // le stock ne remonte jamais et ne passe sous 0 qu'a hauteur des reservations
@@ -15,10 +15,11 @@ export async function decrementSiteStock(
   quantity: number,
 ): Promise<{ before: number; after: number; short: number }> {
   const card = (await getCardsByIds([cardId])).get(cardId);
-  // null : variante absente du catalogue (creee dans l'admin, ligne deja en base)
   const baseStock = card
-    ? listVariants(card, { includeHidden: true }).find((v) => v.key === variant)?.variant.stock ?? null
-    : null;
+    ? listVariants(card, { includeHidden: true }).find((v) => v.key === variant)?.variant.stock
+    : undefined;
+  // Carte ou variante disparue : rien n'est modifie (comme applyGroup)
+  if (baseStock === undefined) throw new Error("Carte ou variante introuvable sur le site");
 
   const result = await getDb().execute<Row>(sql`
     WITH previous AS (
@@ -33,7 +34,6 @@ export async function decrementSiteStock(
     updated AS (
       INSERT INTO stock_overrides (card_id, variant, stock, updated_at)
       SELECT ${cardId}, ${variant}, GREATEST(0, ${baseStock}::integer - ${quantity}::integer), now()
-      WHERE ${baseStock}::integer IS NOT NULL OR EXISTS (SELECT 1 FROM previous)
       ON CONFLICT (card_id, variant) DO UPDATE SET
         stock = LEAST(
           stock_overrides.stock,
@@ -51,9 +51,7 @@ export async function decrementSiteStock(
   `);
 
   const row = result.rows[0];
-  if (!row || row.new_stock === null || row.previous_stock === null) {
-    throw new Error("Carte ou variante introuvable sur le site");
-  }
+  if (!row) throw new Error("Réponse vide de la base");
   const before = Number(row.previous_stock);
   return {
     before,

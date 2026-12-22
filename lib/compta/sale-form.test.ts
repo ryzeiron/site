@@ -53,7 +53,7 @@ test("savedSaleLines recolle les lignes separees", () => {
 });
 
 test("parseSaleItems valide les lignes envoyees", () => {
-  const ok = parseSaleItems([{ ...row("a", 1, 0), stockRemoved: true }]);
+  const ok = parseSaleItems([{ ...row("a", 1, 0), id: "ignore" }]);
   assert.deepEqual(ok, { ok: true, items: [row("a", 1, 0)] });
   assert.deepEqual(parseSaleItems([]), { ok: true, items: [] });
   for (const bad of [null, "x", [null], [row("", 1, 1)], [row("a", 0, 1)], [row("a", 1.5, 1)], [row("a", 1, -1)]]) {

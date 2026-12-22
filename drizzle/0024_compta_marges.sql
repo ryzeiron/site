@@ -24,10 +24,18 @@ CREATE TABLE IF NOT EXISTS "compta_sale_items" (
   "card_id" text NOT NULL,
   "variant" text NOT NULL,
   "quantity" integer NOT NULL,
-  "unit_price_cents" integer NOT NULL,
-  "stock_removed" boolean DEFAULT false NOT NULL
+  "unit_price_cents" integer NOT NULL
 );
 CREATE INDEX IF NOT EXISTS "compta_sale_items_sale_idx" ON "compta_sale_items" ("sale_id");
+
+-- Quantite deja retiree du stock du site, par vente et carte (ne baisse jamais)
+CREATE TABLE IF NOT EXISTS "compta_sale_stock_removals" (
+  "sale_id" text NOT NULL,
+  "card_id" text NOT NULL,
+  "variant" text NOT NULL,
+  "quantity" integer NOT NULL,
+  PRIMARY KEY ("sale_id", "card_id", "variant")
+);
 
 CREATE TABLE IF NOT EXISTS "compta_platform_fees" (
   "id" text PRIMARY KEY NOT NULL,

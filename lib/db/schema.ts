@@ -463,9 +463,19 @@ export const comptaSaleItems = pgTable(
     variant: text("variant").notNull(),
     quantity: integer("quantity").notNull(),
     unitPriceCents: integer("unit_price_cents").notNull(),
-    stockRemoved: boolean("stock_removed").notNull().default(false),
   },
   (t) => [index("compta_sale_items_sale_idx").on(t.saleId)],
+);
+
+export const comptaSaleStockRemovals = pgTable(
+  "compta_sale_stock_removals",
+  {
+    saleId: text("sale_id").notNull(),
+    cardId: text("card_id").notNull(),
+    variant: text("variant").notNull(),
+    quantity: integer("quantity").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.saleId, t.cardId, t.variant] })],
 );
 
 export const comptaPlatformFees = pgTable(

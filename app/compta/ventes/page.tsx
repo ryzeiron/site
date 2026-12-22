@@ -1,14 +1,14 @@
 import { redirect } from "next/navigation";
 import { isAdmin } from "@/lib/admin/auth";
 import { listSales } from "@/lib/compta/db";
-import { listPlatformFeeRules, listSaleItems } from "@/lib/compta/db-margins";
+import { listPlatformFeeRules, listSaleItems, listSaleStockRemovals } from "@/lib/compta/db-margins";
 import { ComptaSetupError, MarginsSetupError } from "@/lib/compta/errors";
 import { channelLabel } from "@/lib/compta/categories";
 import { formatCents } from "@/lib/compta/money";
 import { loadPickerCards } from "@/lib/compta/picker-cards";
 import { centsToInput } from "@/lib/compta/purchase-form";
 import { savedSaleLines } from "@/lib/compta/sale-form";
-import type { PlatformFeeRule, SaleItem, SaleRow } from "@/lib/compta/types";
+import type { PlatformFeeRule, SaleItem, SaleRow, SaleStockRemoval } from "@/lib/compta/types";
 import DeleteSaleButton from "../components/DeleteSaleButton";
 import MonthPicker, { monthLabel, resolveMonth } from "../components/MonthPicker";
 import SaleEditor from "../components/SaleEditor";
@@ -41,11 +41,14 @@ export default async function VentesPage({
   // Sans la migration 0024 la page reste utilisable, sans les cartes
   let items: SaleItem[] = [];
   let rules: PlatformFeeRule[] = [];
+  let removals: SaleStockRemoval[] = [];
   let cardsNotice: string | null = null;
   try {
-    [items, rules] = await Promise.all([
-      listSaleItems(sales.map((s) => s.id)),
+    const ids = sales.map((s) => s.id);
+    [items, rules, removals] = await Promise.all([
+      listSaleItems(ids),
       listPlatformFeeRules(),
+      listSaleStockRemovals(ids),
     ]);
   } catch (error) {
     if (!(error instanceof MarginsSetupError)) throw error;
@@ -66,10 +69,8 @@ export default async function VentesPage({
         nameOf(a.cardId).localeCompare(nameOf(b.cardId), "fr") || a.variant.localeCompare(b.variant),
     );
     const removed: Record<string, number> = {};
-    for (const i of own) {
-      if (!i.stockRemoved) continue;
-      const key = `${i.cardId}:${i.variant}`;
-      removed[key] = (removed[key] ?? 0) + i.quantity;
+    for (const r of removals) {
+      if (r.saleId === saleId && r.quantity > 0) removed[`${r.cardId}:${r.variant}`] = r.quantity;
     }
     const lines = savedSaleLines(own).map((l, index) => ({
       uid: `${saleId}-${index}`,

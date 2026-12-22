@@ -28,7 +28,7 @@ export async function POST(request: Request) {
       await deleteSale(sale.id);
       throw error;
     }
-    const stock = input.removeStock ? await removeSaleStock(rows) : undefined;
+    const stock = input.removeStock ? await removeSaleStock(sale.id, rows) : undefined;
     return NextResponse.json({ sale, stock });
   } catch (error) {
     if (error instanceof ComptaSetupError) return fail(error.message, 500);

@@ -1,13 +1,14 @@
 import "server-only";
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import {
   comptaOrderItems,
   comptaPlatformFees,
   comptaPurchaseLines,
   comptaSaleItems,
+  comptaSaleStockRemovals,
 } from "@/lib/db/schema";
-import { carryStockRemoved, mergeOrderItems } from "./card-lines";
+import { mergeOrderItems } from "./card-lines";
 import { isMissingTableError, MarginsSetupError } from "./errors";
 import type {
   OrderItem,
@@ -18,6 +19,7 @@ import type {
   PurchaseLineInput,
   SaleItem,
   SaleItemInput,
+  SaleStockRemoval,
 } from "./types";
 
 export type {
@@ -29,6 +31,7 @@ export type {
   PurchaseLineInput,
   SaleItem,
   SaleItemInput,
+  SaleStockRemoval,
 } from "./types";
 
 // Table 0024 absente => message de migration au lieu d'un crash
@@ -126,25 +129,16 @@ export function listSaleItems(saleIds: string[]): Promise<SaleItem[]> {
   );
 }
 
-// Les ids changent ; stockRemoved est reporte (voir carryStockRemoved).
-// Retourne les lignes enregistrees.
+// Les ids changent. Retourne les lignes enregistrees.
 export function replaceSaleItems(saleId: string, items: SaleItemInput[]): Promise<SaleItem[]> {
   return run(async () => {
     const db = getDb();
-    const previous = await db
-      .select()
-      .from(comptaSaleItems)
-      .where(eq(comptaSaleItems.saleId, saleId));
     const remove = db.delete(comptaSaleItems).where(eq(comptaSaleItems.saleId, saleId));
     if (items.length === 0) {
       await remove;
       return [];
     }
-    const rows = carryStockRemoved(previous, items).map((i) => ({
-      ...i,
-      saleId,
-      id: crypto.randomUUID(),
-    }));
+    const rows = items.map((i) => ({ ...i, saleId, id: crypto.randomUUID() }));
     const [, inserted] = await db.batch([
       remove,
       db.insert(comptaSaleItems).values(rows).returning(),
@@ -163,13 +157,68 @@ export function insertSaleItems(items: (SaleItemInput & { saleId: string })[]): 
   });
 }
 
-export function markSaleItemsStockRemoved(itemIds: string[]): Promise<void> {
-  if (itemIds.length === 0) return Promise.resolve();
+// --- Stock du site deja retire ---
+
+export function listSaleStockRemovals(saleIds: string[]): Promise<SaleStockRemoval[]> {
+  if (saleIds.length === 0) return Promise.resolve([]);
+  return run(() =>
+    getDb()
+      .select()
+      .from(comptaSaleStockRemovals)
+      .where(inArray(comptaSaleStockRemovals.saleId, saleIds)),
+  );
+}
+
+const removalOf = (r: Omit<SaleStockRemoval, "quantity">) =>
+  and(
+    eq(comptaSaleStockRemovals.saleId, r.saleId),
+    eq(comptaSaleStockRemovals.cardId, r.cardId),
+    eq(comptaSaleStockRemovals.variant, r.variant),
+  );
+
+// Reserve le retrait AVANT de toucher au stock : n'ecrit que si la quantite
+// retiree vaut toujours "previous" (sinon un autre enregistrement est passe)
+export function claimSaleStockRemoval(
+  claim: SaleStockRemoval,
+  previous: number,
+): Promise<boolean> {
+  return run(async () => {
+    const rows = await getDb()
+      .insert(comptaSaleStockRemovals)
+      .values(claim)
+      .onConflictDoUpdate({
+        target: [
+          comptaSaleStockRemovals.saleId,
+          comptaSaleStockRemovals.cardId,
+          comptaSaleStockRemovals.variant,
+        ],
+        set: { quantity: claim.quantity },
+        setWhere: eq(comptaSaleStockRemovals.quantity, previous),
+      })
+      .returning();
+    return rows.length > 0;
+  });
+}
+
+// Stock non modifie : on rend ce qui etait reserve
+export function releaseSaleStockRemoval(
+  removal: Omit<SaleStockRemoval, "quantity">,
+  quantity: number,
+): Promise<void> {
   return run(async () => {
     await getDb()
-      .update(comptaSaleItems)
-      .set({ stockRemoved: true })
-      .where(inArray(comptaSaleItems.id, itemIds));
+      .update(comptaSaleStockRemovals)
+      .set({ quantity: sql`${comptaSaleStockRemovals.quantity} - ${quantity}` })
+      .where(removalOf(removal));
+  });
+}
+
+// Uniquement avec la vente : le stock n'est jamais remis
+export function deleteSaleStockRemovals(saleId: string): Promise<void> {
+  return run(async () => {
+    await getDb()
+      .delete(comptaSaleStockRemovals)
+      .where(eq(comptaSaleStockRemovals.saleId, saleId));
   });
 }
 
