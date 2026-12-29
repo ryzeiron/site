@@ -1,14 +1,15 @@
 import type { Card, Serie } from "../../catalog";
 
 // Collection McDonald's 2026 (France, 24/11/2026) : absente de TCGdex et de Pokepedia,
-// donc hors de scripts/sync-mcdo-cards.mjs (qui reecrit mcdo.ts). Pas d'image tant
-// qu'aucun scan francais n'existe : la photo se met depuis l'admin.
+// donc hors de scripts/sync-mcdo-cards.mjs (qui reecrit mcdo.ts). Scans FR fournis
+// par la boutique dans public/cartes/mcdo26.
 export const MCDO_2026_SERIE = {
   id: "2026mc",
   blocId: "mcdo",
   code: "McDo 2026",
   name: "Collection McDonald's 2026",
   releaseYear: 2026,
+  image: "/series/mcdo/M26.webp",
 } satisfies Serie;
 
 const NAMES = [
@@ -39,4 +40,5 @@ export const MCDO_2026_CARDS = NAMES.map((name, i) => ({
   language: "FR",
   price: 0.5,
   stock: 0,
+  image: `/cartes/mcdo26/${i + 1}.webp`,
 })) satisfies Card[];
