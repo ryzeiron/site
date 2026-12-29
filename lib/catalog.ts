@@ -11,6 +11,7 @@ import { DIAMANT_ET_PERLE_CARDS } from "./catalog/cards/diamant-et-perle";
 import { EX_CARDS } from "./catalog/cards/ex";
 import { WIZARD_CARDS, WIZARD_SERIES } from "./catalog/cards/wizard";
 import { MCDO_CARDS } from "./catalog/cards/mcdo";
+import { MCDO_2026_CARDS, MCDO_2026_SERIE } from "./catalog/cards/mcdo-2026";
 import { TRAINER_KIT_CARDS } from "./catalog/cards/trainer-kit";
 import { DETECTIVE_PIKACHU_CARDS } from "./catalog/cards/detective-pikachu";
 import { TRENTE_ANS_CARDS } from "./catalog/cards/30-ans";
@@ -320,7 +321,7 @@ export const BLOCS: Bloc[] = [
   {
     id: "mcdo",
     name: "McDo",
-    tagline: "2011 - 2024",
+    tagline: "2011 - 2026",
     coverColor: "from-yellow-400 to-red-600",
     image: "/blocs/mcdo.webp",
   },
@@ -502,6 +503,7 @@ export const SERIES: Serie[] = [
   { id: "2022swsh", blocId: "mcdo", code: "McDo 2022", name: "Collection McDonald's 2022", releaseYear: 2022, image: "/series/mcdo/2022.webp", },
   { id: "2023sv", blocId: "mcdo", code: "McDo 2023", name: "Collection McDonald's 2023", releaseYear: 2023, image: "/series/mcdo/2023.webp", },
   { id: "2024sv", blocId: "mcdo", code: "McDo 2024", name: "Collection McDonald's 2024", releaseYear: 2024, image: "/series/mcdo/2024.webp", },
+  MCDO_2026_SERIE,
 
   // Trainer Kit
   { id: "trainer-kit-latios-latias-ex", blocId: "trainer-kit", code: "Kit 2006-1", name: "Latias et Latios", releaseYear: 2006 },
@@ -531,6 +533,7 @@ export const CARDS: Card[] = [
   ...SOLEIL_ET_LUNE_CARDS,
   ...XY_CARDS,
   ...MCDO_CARDS,
+  ...MCDO_2026_CARDS,
   ...NOIR_ET_BLANC_CARDS,
   ...HEARTGOLD_SOULSILVER_CARDS,
   ...PLATINE_CARDS,
