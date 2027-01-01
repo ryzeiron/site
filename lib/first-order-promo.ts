@@ -1,6 +1,7 @@
 import "server-only";
 
 import { eq, or, sql } from "drizzle-orm";
+import { revalidateTag, unstable_cache } from "next/cache";
 import { getDb } from "@/lib/db/client";
 import { orders, siteSettings } from "@/lib/db/schema";
 
@@ -23,6 +24,24 @@ export async function isFirstOrderPromoEnabled(): Promise<boolean> {
   }
 }
 
+export const FIRST_ORDER_PROMO_CACHE_TAG = "first-order-promo";
+
+// Version en cache pour la banderole (aucune requete Neon a chaque page).
+// L'interrupteur de l'admin vide ce cache ; le panier verifie toujours sans cache.
+const loadCachedFirstOrderPromoEnabled = unstable_cache(
+  () => isFirstOrderPromoEnabled(),
+  ["first-order-promo-enabled"],
+  { revalidate: 86_400, tags: [FIRST_ORDER_PROMO_CACHE_TAG] },
+);
+
+export async function isFirstOrderPromoEnabledCached(): Promise<boolean> {
+  try {
+    return await loadCachedFirstOrderPromoEnabled();
+  } catch {
+    return false;
+  }
+}
+
 export async function setFirstOrderPromoEnabled(enabled: boolean) {
   await getDb()
     .insert(siteSettings)
@@ -31,6 +50,7 @@ export async function setFirstOrderPromoEnabled(enabled: boolean) {
       target: siteSettings.key,
       set: { value: enabled, updatedAt: new Date() },
     });
+  revalidateTag(FIRST_ORDER_PROMO_CACHE_TAG);
 }
 
 function cleanPromoCode(code: string | undefined | null) {

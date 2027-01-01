@@ -6,7 +6,7 @@ import ShopChrome from "@/components/ShopChrome";
 import ContactBanner from "@/components/ContactBanner";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
-import FreeShippingBanner from "@/components/FreeShippingBanner";
+import PromoBanner from "@/components/PromoBanner";
 import SplashIntro from "@/components/SplashIntro";
 import BackButton from "@/components/BackButton";
 import ScrollToTop from "@/components/ScrollToTop";
@@ -64,7 +64,7 @@ export default function RootLayout({
               <>
                 <SplashIntro />
                 <Header />
-                <FreeShippingBanner />
+                <PromoBanner />
                 <ContactBanner />
                 <GlobalSearchBar />
               </>
